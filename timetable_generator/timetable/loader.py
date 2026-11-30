@@ -48,6 +48,12 @@ TABLE_COLUMNS: tuple[str, ...] = (
     "room",
     "delivery",
     "online_by_delivery",
+    "online_flag",
+    "campus",
+    "day_night",
+    "curriculum",
+    "notes",
+    "extra",
     "merged_rows",
 )
 
@@ -452,6 +458,18 @@ def split_code_section(raw_code: str) -> tuple[str, str | None]:
     return match.group("code"), normalize_section(match.group("section"))
 
 
+def parse_flag(raw: str) -> bool:
+    """Y/N 표시 칸을 bool로. "Y", "O", "○", "예", "1" 등은 True, 나머지(빈 값 포함)는 False."""
+    return "".join(raw.split()).lower() in config.FLAG_TRUE_VALUES
+
+
+def _join_distinct(existing: str, new: str, joiner: str) -> str:
+    """``existing``(joiner로 이어진 목록)에 ``new``가 없으면 덧붙인다."""
+    if not new or new in existing.split(joiner):
+        return existing
+    return f"{existing}{joiner}{new}" if existing else new
+
+
 def is_online_delivery(raw: str) -> bool:
     """수업방식 문자열이 원격 강의를 뜻하는지(혼합형은 False)."""
     text = raw.lower()
@@ -484,6 +502,7 @@ def normalize_rows(
     pending_section: list[dict[str, Any]] = []
     columns = mapping.columns
     has_section_col = mapping.column_for("section") is not None
+    extra_columns = mapping.unmapped_columns if config.KEEP_EXTRA_COLUMNS else []
 
     def get(values: Mapping[str, str], field_name: str) -> str:
         column = mapping.column_for(field_name)
@@ -492,17 +511,15 @@ def normalize_rows(
     def issue(row: int, level: str, field_name: str, value: str, message: str) -> None:
         issues.append(LoadIssue(row, level, field_name, value, message))
 
-    def append_time(target: dict[str, Any], time_text: str, room: str, row: int) -> None:
-        if time_text:
-            target["raw_time"] = (
-                f"{target['raw_time']}{config.MULTI_ROW_TIME_JOINER}{time_text}"
-                if target["raw_time"]
-                else time_text
-            )
-        if room and room not in target["room"].split(config.MULTI_ROW_ROOM_JOINER):
-            target["room"] = (
-                f"{target['room']}{config.MULTI_ROW_ROOM_JOINER}{room}" if target["room"] else room
-            )
+    def merge_into(
+        target: dict[str, Any], time_text: str, room: str, professor: str, row: int
+    ) -> None:
+        """다른 행의 강의시간·강의실·교수를 ``target`` 강좌에 합친다(같은 값은 한 번만)."""
+        target["raw_time"] = _join_distinct(target["raw_time"], time_text, config.MULTI_ROW_TIME_JOINER)
+        target["room"] = _join_distinct(target["room"], room, config.MULTI_ROW_ROOM_JOINER)
+        target["professor"] = _join_distinct(
+            target["professor"], professor, config.MULTI_ROW_PROFESSOR_JOINER
+        )
         target["merged_rows"] = (*target["merged_rows"], row)
 
     for raw_index in range(mapping.header_row, len(raw)):
@@ -517,11 +534,18 @@ def normalize_rows(
 
         code_text, name = get(values, "code"), get(values, "name")
         time_text, room = get(values, "time"), get(values, "room")
+        professor = get(values, "professor")
+
+        # 핵심 칸이 모두 빈 행: 2단 헤더의 아래 행("제한", "신청"), 합계 행 등.
+        if not (code_text or name or time_text or room):
+            preview = " ".join(v for v in values.values() if v)[: config.ISSUE_PREVIEW_CHARS]
+            issue(excel_row, LEVEL_INFO, "-", preview, "핵심 칸(코드·과목명·시간·강의실)이 빈 행 제외")
+            continue
 
         # 이어지는 행: 코드·과목명이 비고 강의시간/강의실만 있는 행 → 직전 강좌에 붙인다.
-        if not code_text and not name and (time_text or room):
+        if not code_text and not name:
             if records:
-                append_time(records[-1], time_text, room, excel_row)
+                merge_into(records[-1], time_text, room, professor, excel_row)
                 issue(
                     excel_row, LEVEL_INFO, "time", time_text,
                     f"이어지는 행 → {records[-1]['row']}행 강좌에 강의시간 병합",
@@ -576,11 +600,17 @@ def normalize_rows(
             "dept": get(values, "dept"),
             "grade": grade,
             "grade_raw": grade_raw,
-            "professor": get(values, "professor"),
+            "professor": professor,
             "raw_time": time_text,
             "room": room,
             "delivery": delivery,
             "online_by_delivery": is_online_delivery(delivery),
+            "online_flag": parse_flag(get(values, "online_flag")),
+            "campus": get(values, "campus"),
+            "day_night": get(values, "day_night"),
+            "curriculum": get(values, "curriculum"),
+            "notes": get(values, "notes"),
+            "extra": {c: values[c] for c in extra_columns if values.get(c)},
             "merged_rows": (),
         }
 
@@ -593,10 +623,10 @@ def normalize_rows(
         if key in by_key:
             first = by_key[key]
             if first["name"] == name:
-                append_time(first, time_text, room, excel_row)
+                merge_into(first, time_text, room, professor, excel_row)
                 issue(
                     excel_row, LEVEL_INFO, "section", f"{code}-{section}",
-                    f"같은 과목코드·분반 → {first['row']}행 강좌에 강의시간 병합",
+                    f"같은 과목코드·분반 → {first['row']}행 강좌에 병합(공동 강의 등)",
                 )
             else:
                 issue(
@@ -688,6 +718,7 @@ class StructureReport:
     grade_counts: Counter[str]
     delivery_counts: Counter[str]
     time_shapes: Counter[str]
+    field_counts: dict[str, Counter[str]] = field(default_factory=dict)
 
     def to_text(self, top: int = 15) -> str:
         """사람이 읽는 텍스트 리포트."""
@@ -717,6 +748,9 @@ class StructureReport:
             lines.append(f"  {raw_cat or '(빈 값)':<8} → {norm:<8} {n}")
         lines += ["", f"[대상학년 원문] {dict(self.grade_counts.most_common())}"]
         lines += [f"[수업방식 원문] {dict(self.delivery_counts.most_common())}"]
+        for name, counts in self.field_counts.items():
+            label = config.FIELD_LABELS.get(name, name)
+            lines.append(f"[{label}] {dict(counts.most_common(top))}")
         lines += ["", f"[강의시간 형태 상위 {top}] (D=요일, 9=숫자, 가=한글, a=영문)"]
         for shape, n in self.time_shapes.most_common(top):
             lines.append(f"  {n:4d}  {shape or '(빈 값)'}")
@@ -758,6 +792,11 @@ def analyze_structure(
         grade_counts=Counter(table["grade_raw"]),
         delivery_counts=Counter(table["delivery"]),
         time_shapes=Counter(time_shape(t) for t in table["raw_time"]),
+        field_counts={
+            name: Counter(table[name])
+            for name in ("online_flag", "campus", "day_night", "curriculum")
+            if m.column_for(name)
+        },
     )
 
 

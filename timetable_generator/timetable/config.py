@@ -19,16 +19,23 @@ from typing import Final, Mapping
 #: 요일 순서. 인덱스가 곧 day_index 이며 time_mask 비트 배치에 쓰인다.
 DAYS: Final[tuple[str, ...]] = ("월", "화", "수", "목", "금", "토", "일")
 
-#: 주간 교시 수 [가정] 1~9교시 = 주간, 10교시 이상 = 야간.
+#: 주간 교시 수 [가정] 1~9교시 = 주간(mock 생성에만 사용). 실제 데이터는 '주야 구분' 컬럼을 쓴다.
 DAY_PERIOD_COUNT: Final[int] = 9
 
 #: 야간 교시 문자 표기 → 교시 번호 [가정] A=10교시(18:00)부터 연속.
+#: 실제 포털(G1) 데이터는 10~15교시를 숫자로 적으므로 이 표기는 다른 형식 대비용이다.
 NIGHT_PERIOD_LABELS: Final[Mapping[str, int]] = MappingProxyType(
     {"A": 10, "B": 11, "C": 12, "D": 13}
 )
 
-#: 지원하는 최대 교시. time_mask 비트 배치(day_index * MAX_PERIOD + period - 1)의 기준.
-MAX_PERIOD: Final[int] = 13
+#: 지원하는 교시 범위. 실제 데이터에 0교시(예: "토0 토1 토2")와 15교시까지 있다.
+MIN_PERIOD: Final[int] = 0
+MAX_PERIOD: Final[int] = 15
+
+#: 하루 교시 칸 수. time_mask 비트 위치 = day_index * PERIODS_PER_DAY + (period - MIN_PERIOD).
+#: MIN_PERIOD=1이면 요구사항의 day_index * MAX_PERIOD + (period - 1)과 같다.
+#: 0교시가 있으면 원래 식은 (월, 0교시)가 전날 마지막 교시 비트와 겹치므로 일반화했다.
+PERIODS_PER_DAY: Final[int] = MAX_PERIOD - MIN_PERIOD + 1
 
 MINUTES_PER_HOUR: Final[int] = 60
 
@@ -49,12 +56,14 @@ class PeriodSchedule:
     """교시별 시작/종료 시각표.
 
     [가정] 기본값은 1교시 09:00 시작, 50분 수업 + 10분 휴식(교시 간격 60분).
-    학교마다 다르면 ``explicit_starts``에 교시별 시작 시각을 직접 넣는다.
+    0교시는 08:00, 15교시는 23:00이 된다. 학교 공식 교시표(수강신청 안내문)를 받으면
+    ``explicit_starts``에 교시별 시작 시각을 직접 넣는다.
     """
 
-    first_period_start: str = "09:00"
+    first_period_start: str = "09:00"  # 1교시 시작
     class_minutes: int = 50
     break_minutes: int = 10
+    min_period: int = MIN_PERIOD
     max_period: int = MAX_PERIOD
     explicit_starts: Mapping[int, str] = field(default_factory=dict)
 
@@ -70,8 +79,16 @@ class PeriodSchedule:
         return self.start_minutes(period) + self.class_minutes
 
     def periods(self) -> range:
-        """지원하는 교시 번호 범위(1..max_period)."""
-        return range(1, self.max_period + 1)
+        """지원하는 교시 번호 범위(min_period..max_period)."""
+        return range(self.min_period, self.max_period + 1)
+
+    def periods_overlapping(self, start: int, end: int) -> list[int]:
+        """[start, end) 시각(분)과 조금이라도 겹치는 교시 목록.
+
+        교시 경계와 맞지 않는 시각(예: 10:30~11:45)은 겹치는 교시를 모두 차지한 것으로 본다
+        (충돌 검사에서 놓치지 않는 보수적 규칙).
+        """
+        return [p for p in self.periods() if self.start_minutes(p) < end and self.end_minutes(p) > start]
 
     def label(self, period: int) -> str:
         """교시 표시용 문자열. 예: ``"1교시 09:00-09:50"``."""
@@ -99,6 +116,11 @@ STANDARD_FIELDS: Final[tuple[str, ...]] = (
     "time",
     "room",
     "delivery",
+    "online_flag",
+    "campus",
+    "day_night",
+    "curriculum",
+    "notes",
 )
 
 #: 표준 필드의 한글 표시명.
@@ -115,6 +137,11 @@ FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "time": "강의시간",
         "room": "강의실",
         "delivery": "수업방식",
+        "online_flag": "원격강의(Y/N)",
+        "campus": "캠퍼스",
+        "day_night": "주야구분",
+        "curriculum": "교육과정구분",
+        "notes": "수강참고사항",
     }
 )
 
@@ -165,7 +192,25 @@ COLUMN_SYNONYMS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
         ),
         "delivery": (
             "수업방식", "강의방식", "수업형태", "강의형태", "수업유형", "강의유형",
-            "수업방법", "원격여부", "delivery", "mode",
+            "수업방법", "delivery", "mode",
+        ),
+        # Y/N 표시 컬럼(값이 FLAG_TRUE_VALUES면 원격 강의). 예: G1 포털의 "원격 강의".
+        "online_flag": (
+            "원격강의", "원격여부", "원격수업", "온라인강의", "이러닝", "online",
+        ),
+        "campus": (
+            "개설캠퍼스", "캠퍼스", "강의캠퍼스", "소재지", "campus",
+        ),
+        "day_night": (
+            "주야구분", "주야", "주/야", "주야간", "주야간구분", "daynight",
+        ),
+        "curriculum": (
+            "교육과정구분", "교육과정", "교양영역구분", "교양영역", "영역구분", "영역",
+            "curriculum",
+        ),
+        "notes": (
+            "수강참고사항", "참고사항", "수강제한사항", "수강제한", "비고", "remark",
+            "remarks", "note", "notes",
         ),
     }
 )
@@ -239,6 +284,10 @@ CATEGORY_EXACT: Final[Mapping[str, str]] = MappingProxyType(
         "일선": CATEGORY_OTHER, "일반선택": CATEGORY_OTHER,
         "자선": CATEGORY_OTHER, "자유선택": CATEGORY_OTHER,
         "교직": CATEGORY_OTHER, "교직이론": CATEGORY_OTHER,
+        # 실제 포털(G1)에서 확인한 표기
+        "교직과목": CATEGORY_OTHER, "일반교육학": CATEGORY_OTHER, "교육실습": CATEGORY_OTHER,
+        "연계전공": CATEGORY_MAJOR, "복수전공선택": CATEGORY_MAJOR, "융합전공": CATEGORY_MAJOR,
+        "부전공": CATEGORY_MAJOR,
     }
 )
 
@@ -250,9 +299,9 @@ CATEGORY_CONTAINS_RULES: Final[tuple[tuple[str, str], ...]] = (
 )
 
 #: 포함 규칙도 없을 때 적용하는 (접두어, 정규화 값) 규칙. 예: "전탐" → MAJOR.
+#: "교" 접두 규칙은 두지 않는다: 실제 데이터의 "교육실습"(교직)을 교양으로 잘못 분류했다.
 CATEGORY_PREFIX_RULES: Final[tuple[tuple[str, str], ...]] = (
     ("전", CATEGORY_MAJOR),
-    ("교", CATEGORY_GENERAL),
 )
 
 #: 이수구분 컬럼이 없거나 값이 비었을 때의 정규화 값.
@@ -266,9 +315,40 @@ ONLINE_DELIVERY_KEYWORDS: Final[tuple[str, ...]] = (
 #: 원격 키워드가 있어도 대면 시간이 있는 혼합형 표기(원격으로 보지 않음).
 BLENDED_DELIVERY_KEYWORDS: Final[tuple[str, ...]] = ("혼합", "블렌디드", "blended", "hybrid")
 
-#: 한 강좌가 여러 행에 나뉘어 있을 때 강의시간·강의실을 합치는 구분자.
+#: Y/N 표시 컬럼에서 '예'로 볼 값(공백 제거·소문자 비교).
+FLAG_TRUE_VALUES: Final[frozenset[str]] = frozenset(
+    {"y", "yes", "o", "○", "●", "◎", "v", "√", "예", "1", "true", "t"}
+)
+
+#: 한 강좌가 여러 행에 나뉘어 있을 때 강의시간·강의실·교수를 합치는 구분자.
+#: 같은 강의시간이 반복되면(공동 강의: 교수만 다른 행) 강의시간은 한 번만 남긴다.
 MULTI_ROW_TIME_JOINER: Final[str] = " / "
 MULTI_ROW_ROOM_JOINER: Final[str] = ", "
+MULTI_ROW_PROFESSOR_JOINER: Final[str] = ", "
+
+#: 표준 필드에 매핑되지 않은 컬럼도 행마다 extra 사전으로 보존한다(UI 상세 보기용).
+KEEP_EXTRA_COLUMNS: Final[bool] = True
+
+#: 문제 행 리포트에 원문 일부를 보여 줄 때의 최대 글자 수.
+ISSUE_PREVIEW_CHARS: Final[int] = 40
+
+# ---------------------------------------------------------------------------
+# 3-1. 강의시간 파서
+# ---------------------------------------------------------------------------
+
+#: 요일 뒤에 붙어도 되는 접미사. "월요일 1,2교시".
+DAY_SUFFIX: Final[str] = "요일"
+#: 교시 숫자 뒤에 붙어도 되는 접미사. "1교시", "1-3교시".
+PERIOD_SUFFIX: Final[str] = "교시"
+
+#: 강의시간 문자열 전체가 이런 말뿐이면 '원격' (시간 없음, 충돌 검사 제외).
+TIME_ONLINE_KEYWORDS: Final[tuple[str, ...]] = (
+    "원격", "온라인", "비대면", "사이버", "이러닝", "e-러닝", "online", "cyber", "remote",
+)
+#: 강의시간 문자열 전체가 이런 말뿐이면 '미정'.
+TIME_TBA_KEYWORDS: Final[tuple[str, ...]] = (
+    "미정", "추후", "별도", "협의", "공지", "tba", "tbd", "없음",
+)
 
 # ---------------------------------------------------------------------------
 # 4. mock 데이터
@@ -285,6 +365,8 @@ MOCK_ONLINE_RATIO: Final[float] = 0.07
 MOCK_MALFORMED_RATIO: Final[float] = 0.03
 MOCK_NIGHT_RATIO: Final[float] = 0.05
 MOCK_SATURDAY_RATIO: Final[float] = 0.02
+#: 0교시를 쓰는 분반 비율(실제 데이터의 "토0 토1 토2" 같은 경우).
+MOCK_EARLY_RATIO: Final[float] = 0.02
 #: 그룹당 분반 수 후보와 가중치.
 MOCK_SECTION_COUNTS: Final[tuple[int, ...]] = (1, 2, 3, 4)
 MOCK_SECTION_WEIGHTS: Final[tuple[float, ...]] = (0.40, 0.35, 0.18, 0.07)

@@ -171,24 +171,36 @@ def _blocks_for(hours: int, rng: random.Random, force_split: bool = False) -> li
     return [hours]
 
 
+SLOT_DAY = "day"
+SLOT_NIGHT = "night"
+SLOT_EARLY = "early"  # 0교시부터 시작(실제 데이터의 "토0 토1 토2")
+
+#: 시간대별 (첫 교시 후보 최솟값, 마지막 교시 최댓값).
+SLOT_BOUNDS = {
+    SLOT_DAY: (1, config.DAY_PERIOD_COUNT),
+    SLOT_NIGHT: (NIGHT_PERIODS[0], NIGHT_PERIODS[-1]),
+    SLOT_EARLY: (config.MIN_PERIOD, config.MIN_PERIOD + config.DAY_PERIOD_COUNT - 1),
+}
+
+
 def _random_slots(
-    hours: int, night: bool, rng: random.Random, force_split: bool = False
+    hours: int, band: str, rng: random.Random, force_split: bool = False
 ) -> dict[int, list[int]]:
-    """요일 → 교시 리스트(연속 블록)를 무작위로 만든다."""
+    """요일 → 교시 리스트(연속 블록)를 무작위로 만든다. ``band``는 SLOT_* 시간대."""
     blocks = _blocks_for(hours, rng, force_split)
     if len(blocks) == 1:
         day = SATURDAY_INDEX if rng.random() < config.MOCK_SATURDAY_RATIO else rng.randrange(WEEKDAY_COUNT)
         days = [day]
     else:
         days = list(rng.choice(DAY_PAIRS))
-    if night:
-        start_range = range(NIGHT_PERIODS[0], NIGHT_PERIODS[-1] + 2)
-    else:
-        start_range = range(1, config.DAY_PERIOD_COUNT + 1)
+    first, last = SLOT_BOUNDS[band]
     result: dict[int, list[int]] = {}
     shared_start = None
     for day, length in zip(days, blocks):
-        starts = [s for s in start_range if s + length - 1 <= (NIGHT_PERIODS[-1] if night else config.DAY_PERIOD_COUNT)]
+        if band == SLOT_EARLY:
+            starts = [first]
+        else:
+            starts = [s for s in range(first, last + 1) if s + length - 1 <= last]
         if shared_start is None or shared_start not in starts:
             shared_start = rng.choice(starts)
         result[day] = list(range(shared_start, shared_start + length))
@@ -255,6 +267,11 @@ def render_slash(s: Schedule, letters: bool, room: str) -> str:
     return "/".join(f"{config.DAYS[d]}{','.join(_period_token(p, letters) for p in ps)}" for d, ps in s.items())
 
 
+def render_tokens(s: Schedule, letters: bool, room: str) -> str:
+    """"월1 월2 수3" (실제 포털 G1 형식: 요일+교시 토큰을 공백으로 나열)."""
+    return " ".join(f"{config.DAYS[d]}{_period_token(p, letters)}" for d, ps in s.items() for p in ps)
+
+
 def render_comma_days(s: Schedule, letters: bool, room: str) -> str:
     """"화3,4, 목3,4" (요일 구분자도 쉼표)."""
     return ", ".join(f"{config.DAYS[d]}{','.join(_period_token(p, letters) for p in ps)}" for d, ps in s.items())
@@ -264,16 +281,17 @@ Renderer = Callable[[Schedule, bool, str], str]
 
 #: 서로 다른 표기 7종(소형 파일에서 차례로 모두 쓴다).
 UNIQUE_RENDERERS: tuple[Renderer, ...] = (
-    render_comma, render_range, render_paren, render_with_room,
+    render_tokens, render_comma, render_range, render_paren, render_with_room,
     render_clock, render_slash, render_comma_days,
 )
 #: 대형 파일의 무작위 선택용(가장 흔한 "월1,2 수3" 형식에 가중).
-RANDOM_RENDERERS: tuple[Renderer, ...] = (render_comma, *UNIQUE_RENDERERS)
+RANDOM_RENDERERS: tuple[Renderer, ...] = (render_tokens, render_tokens, render_comma, *UNIQUE_RENDERERS)
 
 #: 소형 파일에 반드시 넣는 특수 케이스.
 SHOWCASE_ONLINE_TEXTS = ("", "원격", "미정", "온라인(비대면)")
 SHOWCASE_MALFORMED_TEXTS = ("월1,2 수", "화99", "X3,4")
 SHOWCASE_NIGHT = ((render_comma, True), (render_clock, False), (render_range, True))
+SHOWCASE_EARLY = (render_tokens,)
 SHOWCASE_CONTINUATION_COUNT = 2
 UNDECIDED_TIME_TEXTS = ("미정", "TBA", "시간미정")
 
@@ -281,6 +299,7 @@ KIND_NORMAL = "normal"
 KIND_ONLINE = "online"
 KIND_MALFORMED = "malformed"
 KIND_NIGHT = "night"
+KIND_EARLY = "early"
 KIND_CONTINUATION = "continuation"
 
 
@@ -362,6 +381,7 @@ def _showcase_plans(skeletons: Sequence[_Skeleton], rng: random.Random) -> list[
         [_Plan(KIND_ONLINE, text=t) for t in SHOWCASE_ONLINE_TEXTS]
         + [_Plan(KIND_MALFORMED, text=t) for t in SHOWCASE_MALFORMED_TEXTS]
         + [_Plan(KIND_NIGHT, renderer=r, letters=l) for r, l in SHOWCASE_NIGHT]
+        + [_Plan(KIND_EARLY, renderer=r) for r in SHOWCASE_EARLY]
     )
     for i, plan in zip(free, specials):
         plans[i] = plan
@@ -382,7 +402,10 @@ def _random_plan(rng: random.Random) -> _Plan:
     if roll < config.MOCK_ONLINE_RATIO + config.MOCK_MALFORMED_RATIO:
         return _Plan(KIND_MALFORMED, text=rng.choice(MALFORMED_TIME_TEXTS))
     renderer = rng.choice(RANDOM_RENDERERS)
-    if rng.random() < config.MOCK_NIGHT_RATIO:
+    band_roll = rng.random()
+    if band_roll < config.MOCK_EARLY_RATIO:
+        return _Plan(KIND_EARLY, renderer=render_tokens)
+    if band_roll < config.MOCK_EARLY_RATIO + config.MOCK_NIGHT_RATIO:
         return _Plan(KIND_NIGHT, renderer=renderer, letters=rng.random() < LETTER_NIGHT_PROBABILITY)
     return _Plan(KIND_NORMAL, renderer=renderer)
 
@@ -424,9 +447,9 @@ def _make_section(sk: _Skeleton, plan: _Plan, rng: random.Random) -> MockSection
         return MockSection(**common, time_text=plan.text, room=room, delivery="대면",
                            expected_slots=None, expected_online=False)
 
-    night = plan.kind == KIND_NIGHT
+    band = {KIND_NIGHT: SLOT_NIGHT, KIND_EARLY: SLOT_EARLY}.get(plan.kind, SLOT_DAY)
     split = plan.kind == KIND_CONTINUATION
-    schedule = _random_slots(sk.hours, night, rng, force_split=split)
+    schedule = _random_slots(sk.hours, band, rng, force_split=split)
     expected = frozenset((d, p) for d, ps in schedule.items() for p in ps)
     continuation = ""
     if split:

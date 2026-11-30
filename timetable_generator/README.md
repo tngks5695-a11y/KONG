@@ -2,7 +2,7 @@
 
 학교 포털의 개설강의 목록(.xlsx)을 읽어서 사용자 조건을 모두 만족하는 시간표 조합을 만들고, 선호도 점수 순서로 보여 줍니다.
 
-> 단계별로 개발하고 있습니다. 지금은 **Phase 1(엑셀 구조 분석, 컬럼 매핑, mock 데이터)** 까지 끝났습니다. 문제 정의, 알고리즘, 성능 표는 Phase 6에서 채웁니다.
+> 단계별로 개발하고 있습니다. 지금은 **Phase 2(강의시간 파서)** 까지 끝났습니다. 문제 정의, 알고리즘, 성능 표는 Phase 6에서 채웁니다.
 
 ## 실행 방법 (현재 단계)
 
@@ -10,20 +10,48 @@
 cd timetable_generator
 pip install -r requirements.txt
 
-python -m timetable.mock_data --out data                 # mock 엑셀 2개 생성 (50강좌, 200강좌)
-python -m timetable.loader data/mock_courses_50.xlsx     # 구조 분석 리포트 출력
-python -m timetable.loader 내파일.xlsx --issues          # 실제 포털 파일 점검 (문제 행 전체 출력)
-python -m pytest                                         # 테스트
+python -m timetable.loader 개설강좌.xlsx --issues   # 구조 분석: 헤더 위치, 컬럼 매핑, 값 분포, 문제 행
+python -m timetable.parser 개설강좌.xlsx            # 강의시간 파싱 요약과 실패 리포트
+python -m timetable.mock_data --out data            # mock 엑셀 2개 생성 (50강좌, 200강좌)
+python -m pytest                                    # 테스트
+
+# 실제 포털 파일로 회귀 테스트 (파일은 저장소에 넣지 않음)
+TIMETABLE_REAL_XLSX=/경로/개설강좌.xlsx python -m pytest -k real
 ```
 
 ## 구조
 
-| 파일 | 내용 | 상태 |
+| 파일 | 내용 | 단계 |
 |---|---|---|
-| `timetable/config.py` | 컬럼 동의어, 교시 시각표, 정규화 규칙, mock 파라미터 | Phase 1 |
-| `timetable/models.py` | `Course`, `Category`, 비트마스크 헬퍼 | Phase 1 |
-| `timetable/loader.py` | 엑셀 로드, 헤더 행 탐지, 컬럼 자동 매핑, 값 정규화, 구조 분석 리포트 | Phase 1 |
-| `timetable/mock_data.py` | mock 개설강의 엑셀 생성기 (정답 슬롯 포함) | Phase 1 |
-| `data/mock_courses_50.xlsx` | A형: 제목 행 + 표준 헤더, 모든 시간 표기와 특수 케이스 포함 | Phase 1 |
-| `data/mock_courses_200.xlsx` | B형: 다른 헤더명, `코드-분반` 결합 셀, `3-3-0` 학점, 반복 헤더 | Phase 1 |
-| `parser.py`, `filters.py`, `solver.py`, `scorer.py`, `exporter.py`, `app.py` | | Phase 2~5 |
+| `timetable/config.py` | 컬럼 동의어, 교시 시각표(0~15교시), 정규화 규칙, 파서 키워드, mock 파라미터 | 1, 2 |
+| `timetable/models.py` | `Course`, `Category`, `TimeStatus`, 비트마스크 헬퍼 | 1, 2 |
+| `timetable/loader.py` | 엑셀 로드, 헤더 행 탐지, 컬럼 자동 매핑, 값 정규화, 행 병합, 구조 분석 리포트 | 1, 2 |
+| `timetable/parser.py` | 강의시간 파싱, 로더 테이블 → `Course` 변환, 파싱 실패 리포트 | 2 |
+| `timetable/mock_data.py` | mock 개설강의 엑셀 생성기 (강좌마다 정답 슬롯 포함) | 1, 2 |
+| `tests/g1_fixture.py` | 실제 포털 파일과 같은 구조(헤더 36개, 2단 헤더, Y/N 컬럼)의 작은 엑셀. 값은 지어낸 것 | 2 |
+| `filters.py`, `solver.py`, `scorer.py`, `exporter.py`, `app.py` | | 3~5 |
+
+## 입력 파일
+
+실제 포털 개설강좌 파일(`G1` 시트)을 기준으로 맞췄습니다. 컬럼 이름이 달라도 `config.COLUMN_SYNONYMS`의 동의어로 자동 매핑하고, 매핑할 수 없는 컬럼은 행마다 `extra`에 보존합니다.
+
+| 표준 필드 | 실제 컬럼(G1) | 비고 |
+|---|---|---|
+| 과목코드·분반·과목명·학점 | 교과목코드·반·교과목명·학점 | 필수 |
+| 강의시간 | 요일/교시 | 필수. 예: `수1 수2 수3`, `토0 토1 토2` |
+| 이수구분 | 이수구분 | 전공선택·전공필수·전공기초·연계전공·복수전공선택 → MAJOR, 교양선택·교양필수 → GENERAL, 일반선택·일반교육학·교직과목·교육실습 → OTHER |
+| 개설학과·대상학년·교수·강의실 | 개설학과·학년·교수명·강의실 | 학년 `0` = 전체 |
+| 원격 표시 | 원격 강의 (Y/N) | |
+| 캠퍼스·주야·교육과정구분·참고사항 | 개설 캠퍼스·주야 구분·교육과정구분·수강참고사항 | |
+
+## 강의시간 파서
+
+- 지원하는 표기: `수1 수2 수3`, `월1,2,3 수4`, `월1-3`, `월1~3교시`, `월(1,2)화(3)`, `월1,2(공학관301)`, `월 09:00~10:50`, `화3,4/목3,4`, `화3,4, 목3,4`, `목A,B`, `월요일 1,2교시`, 전각 문자.
+- 괄호 안이 교시 목록이 아니면 강의실로 분리합니다. 그래서 `화학관`의 `화` 같은 글자는 요일로 읽지 않습니다.
+- 교시 경계와 맞지 않는 시각(예: `10:30~11:45`)은 겹치는 교시를 모두 차지한 것으로 봅니다. 충돌을 놓치지 않는 쪽입니다.
+- 빈 값은 `시간 없음`, `원격`/`온라인`은 `원격`, `미정`/`TBA`는 `미정`으로 처리합니다. 셋 다 `is_online=True`이고, 충돌 검사에서 빼고 따로 표시합니다.
+- `원격 강의=Y`인데 시간이 지정된 강좌는 시간을 그대로 둡니다. 실시간 수업이면 그 시간에 다른 수업을 들을 수 없기 때문입니다.
+- 일부만 읽히는 문자열(`월1,2 수`)은 행 전체를 실패로 처리하고 행 번호, 원본 문자열, 사유를 리포트에 남깁니다.
+- 비트 위치는 `day_index * PERIODS_PER_DAY + (period - MIN_PERIOD)`입니다. 0교시가 있어서 요구사항의 `day_index * MAX_PERIOD + (period - 1)`을 일반화했습니다. `MIN_PERIOD=1`이면 두 식은 같습니다.
+
+실제 파일(3,077강좌)의 결과: 시간 지정 2,854 / 원격 39 / 시간 없음 184 / **파싱 실패 0**.

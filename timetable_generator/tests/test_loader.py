@@ -24,6 +24,7 @@ from timetable.loader import (
     auto_map_columns,
     is_online_delivery,
     load_course_table,
+    parse_flag,
     normalize_category,
     normalize_header,
     normalize_section,
@@ -32,6 +33,7 @@ from timetable.loader import (
     split_code_section,
     time_shape,
 )
+from tests.g1_fixture import G1_ROWS
 from timetable.mock_data import generate_sections, write_variant_a, write_variant_b
 from timetable.models import Category
 
@@ -89,7 +91,9 @@ def test_normalize_header(raw: Any, expected: str) -> None:
 
 def test_auto_map_exact_synonyms() -> None:
     headers = ["학수번호", "분반", "교과목명", "학점", "이수구분", "개설학과", "대상학년",
-               "담당교수", "강의시간", "강의실", "수업방식"]
+               "담당교수", "강의시간", "강의실", "수업방식", "원격 강의", "개설 캠퍼스", "주야 구분",
+               "교육과정구분", "수강참고사항"]
+    assert len(headers) == len(config.STANDARD_FIELDS)
     matches = auto_map_columns(headers)
     assert {f: m.column for f, m in matches.items()} == dict(zip(config.STANDARD_FIELDS, headers))
     assert all(m.method == METHOD_EXACT for m in matches.values())
@@ -153,6 +157,15 @@ def test_parse_credits(raw: str, expected: float | None) -> None:
 @pytest.mark.parametrize(
     ("raw", "category", "known"),
     [
+        # 실제 포털(G1)에 나오는 이수구분 11종
+        ("전공선택", Category.MAJOR, True), ("전공필수", Category.MAJOR, True),
+        ("전공기초", Category.MAJOR, True), ("연계전공", Category.MAJOR, True),
+        ("복수전공선택", Category.MAJOR, True), ("교양선택", Category.GENERAL, True),
+        ("교양필수", Category.GENERAL, True), ("일반선택", Category.OTHER, True),
+        ("일반교육학", Category.OTHER, True), ("교직과목", Category.OTHER, True),
+        ("교육실습", Category.OTHER, True),  # "교" 접두 규칙으로 교양이 되면 안 된다
+        ("교과교육론", Category.OTHER, False),  # 모르는 "교…" 표기는 경고와 함께 OTHER
+        # 다른 학교 약어
         ("전필", Category.MAJOR, True), ("전선", Category.MAJOR, True),
         ("전공 필수", Category.MAJOR, True), ("전기", Category.MAJOR, True),
         ("전공탐색", Category.MAJOR, True), ("전탐", Category.MAJOR, True),
@@ -204,6 +217,15 @@ def test_is_online_delivery(raw: str, expected: bool) -> None:
     assert is_online_delivery(raw) is expected
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [("Y", True), ("y", True), (" Y ", True), ("○", True), ("O", True), ("예", True), ("1", True),
+     ("N", False), ("", False), ("X", False), ("아니오", False)],
+)
+def test_parse_flag(raw: str, expected: bool) -> None:
+    assert parse_flag(raw) is expected
+
+
 def test_time_shape() -> None:
     assert time_shape("월1,2(공학관301) 수3") == "D9,9(가9) D9"
     assert time_shape("월요일 오전") == "가 가"
@@ -223,8 +245,11 @@ def test_small_mock_structure(small_mock) -> None:
     result = load_course_table(path)
     assert result.mapping.header_row == 4  # 제목 2행 + 빈 행 아래
     assert result.mapping.missing_required == []
-    assert all(m.method == METHOD_EXACT for m in result.mapping.matches.values())
-    assert result.mapping.unmapped_columns == ["No", "비고"]
+    mapped = {f: m for f, m in result.mapping.matches.items() if m.is_mapped}
+    assert all(m.method == METHOD_EXACT for m in mapped.values())
+    assert set(result.mapping.missing_optional) == {"online_flag", "campus", "day_night", "curriculum"}
+    assert result.mapping.column_for("notes") == "비고"
+    assert result.mapping.unmapped_columns == ["No"]
     assert len(result.table) == len(sections) == config.MOCK_SMALL_SIZE
     assert not [i for i in result.issues if i.level == LEVEL_ERROR]
 
@@ -379,3 +404,54 @@ def test_best_sheet_is_chosen(tmp_path: Path) -> None:
     assert result.sheet_names == ["안내", "목록"]
     with pytest.raises(MappingError, match="시트"):
         load_course_table(path, sheet="없는시트")
+
+
+# ---------------------------------------------------------------------------
+# 실제 포털(G1) 구조
+# ---------------------------------------------------------------------------
+
+
+def test_g1_like_mapping(g1_like_xlsx: Path) -> None:
+    result = load_course_table(g1_like_xlsx)
+    m = result.mapping
+    assert m.sheet_name == "G1" and m.header_row == 1
+    expected = {
+        "code": "교과목코드", "section": "반", "name": "교과목명", "credits": "학점",
+        "category": "이수구분", "dept": "개설학과", "grade": "학년", "professor": "교수명",
+        "time": "요일/교시", "room": "강의실", "delivery": None, "online_flag": "원격 강의",
+        "campus": "개설 캠퍼스", "day_night": "주야 구분", "curriculum": "교육과정구분",
+        "notes": "수강참고사항",
+    }
+    assert m.as_dict() == expected
+    # '주관학과'(동의어 후순위)는 '개설학과'에 밀려 매핑되지 않고 extra로 남는다.
+    assert "주관학과" in m.unmapped_columns
+
+
+def test_g1_like_rows(g1_like_xlsx: Path) -> None:
+    result = load_course_table(g1_like_xlsx)
+    table = _index(result.table)
+    # 2단 헤더의 아래 행('제한', '신청')은 오류가 아니라 정보로 기록하고 건너뛴다.
+    assert not [i for i in result.issues if i.level in (LEVEL_ERROR, LEVEL_WARNING)]
+    sub = [i for i in result.issues if i.row == 2]
+    assert len(sub) == 1 and sub[0].level == LEVEL_INFO and sub[0].value == "제한 신청"
+    # 공동 강의 두 행 → 강좌 1개, 시간은 한 번만, 교수는 합친다.
+    assert len(table) == len(G1_ROWS) - 1
+    team = table[("0133139", "01")]
+    assert team["raw_time"] == "화7 화8 화9"
+    assert team["professor"] == f"다교수{config.MULTI_ROW_PROFESSOR_JOINER}라교수"
+    assert team["merged_rows"] == (6,)
+    # 새 필드
+    remote = table[("2000001", "01")]
+    assert remote["online_flag"] is True and remote["campus"] == "공통"
+    night = table[("0451001", "01")]
+    assert night["day_night"] == "야간" and night["campus"] == "예산" and night["grade"] == {3}
+    assert table[("0617999", "01")]["notes"] == "현장실습 참여 학생만 신청"
+    assert table[("0000125", "01")]["curriculum"] == "균형교양선택"
+    assert table[("0000125", "01")]["grade"] == frozenset()  # 학년 "0" = 전체
+    assert table[("0300001", "01")]["grade"] == {5}
+    # 매핑 안 된 컬럼은 extra에 보존(빈 값 제외)
+    extra = table[("0000125", "01")]["extra"]
+    assert extra["혼합형 수업"] == "Y" and extra["이론"] == "3" and "블록구분" not in extra
+    categories = {k: r["category"] for k, r in table.items()}
+    assert categories[("0900001", "01")] is Category.OTHER  # 일반교육학
+    assert categories[("0900002", "01")] is Category.OTHER  # 교육실습

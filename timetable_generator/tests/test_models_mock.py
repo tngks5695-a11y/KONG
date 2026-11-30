@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from timetable import config
@@ -14,23 +16,45 @@ from timetable.mock_data import (
 from timetable.models import Category, Course, mask_to_slots, slot_bit, slots_to_mask
 
 
+PER_DAY = config.PERIODS_PER_DAY
+
+
 def test_slot_bit_layout() -> None:
-    assert slot_bit(0, 1) == 0
-    assert slot_bit(0, config.MAX_PERIOD) == config.MAX_PERIOD - 1
-    assert slot_bit(1, 1) == config.MAX_PERIOD  # 화요일 1교시
-    assert slot_bit(2, 4) == 2 * config.MAX_PERIOD + 3
+    assert config.MIN_PERIOD == 0 and PER_DAY == config.MAX_PERIOD + 1
+    assert slot_bit(0, config.MIN_PERIOD) == 0  # 월요일 0교시
+    assert slot_bit(0, config.MAX_PERIOD) == PER_DAY - 1
+    assert slot_bit(1, config.MIN_PERIOD) == PER_DAY  # 화요일 0교시
+    assert slot_bit(2, 4) == 2 * PER_DAY + (4 - config.MIN_PERIOD)
 
 
-@pytest.mark.parametrize(("day", "period"), [(-1, 1), (len(config.DAYS), 1), (0, 0), (0, config.MAX_PERIOD + 1)])
+def test_slot_bits_are_unique_for_every_cell() -> None:
+    # 요구사항 식(day*MAX_PERIOD + period-1)은 0교시에서 전날 마지막 교시와 겹친다 → 일반화한 식 검증
+    bits = {slot_bit(d, p) for d in range(len(config.DAYS)) for p in range(config.MIN_PERIOD, config.MAX_PERIOD + 1)}
+    assert len(bits) == len(config.DAYS) * PER_DAY
+    assert bits == set(range(len(config.DAYS) * PER_DAY))
+
+
+def test_slot_bit_matches_spec_formula_when_periods_start_at_1() -> None:
+    max_period = 13
+    for day in range(len(config.DAYS)):
+        for period in range(1, max_period + 1):
+            assert slot_bit(day, period, 1, max_period) == day * max_period + (period - 1)
+
+
+@pytest.mark.parametrize(
+    ("day", "period"),
+    [(-1, 1), (len(config.DAYS), 1), (0, config.MIN_PERIOD - 1), (0, config.MAX_PERIOD + 1)],
+)
 def test_slot_bit_out_of_range(day: int, period: int) -> None:
     with pytest.raises(ValueError):
         slot_bit(day, period)
 
 
 def test_mask_roundtrip() -> None:
-    slots = frozenset({(0, 1), (0, 2), (2, 9), (3, 10), (6, config.MAX_PERIOD)})
+    slots = frozenset({(0, 0), (0, 1), (0, 2), (2, 9), (3, 10), (5, 15), (6, config.MAX_PERIOD)})
     assert mask_to_slots(slots_to_mask(slots)) == slots
     assert slots_to_mask([]) == 0
+    assert slots_to_mask([(0, config.MIN_PERIOD)]) != slots_to_mask([(6, config.MAX_PERIOD)])
 
 
 def _course(code: str, slots: set[tuple[int, int]]) -> Course:
@@ -68,11 +92,16 @@ def test_small_mock_covers_every_case() -> None:
     assert set(SHOWCASE_MALFORMED_TEXTS) <= texts
     assert sum(1 for s in sections if s.continuation_text) == 2
     night = [s for s in sections if s.expected_slots and max(p for _, p in s.expected_slots) > config.DAY_PERIOD_COUNT]
-    assert any("A" in s.time_text for s in night)  # 야간 문자 표기
+    night_letters = "".join(config.NIGHT_PERIOD_LABELS)
+    assert any(re.search(f"[{night_letters}]", s.time_text) for s in night)  # 야간 문자 표기
     assert any(":" in s.time_text for s in night)  # 야간 시각 표기
     markers = {"-": "범위", "(": "괄호", ":": "시각", "/": "슬래시", ", ": "쉼표 요일구분"}
     for marker in markers:
         assert any(marker in s.time_text for s in sections if s.expected_slots), markers[marker]
+    # 실제 포털 형식("월1 월2 수3")과 0교시
+    real_format = re.compile(r"^[월화수목금토]\d+( [월화수목금토]\d+)+$")
+    assert any(real_format.match(s.time_text) for s in sections)
+    assert any(p == config.MIN_PERIOD for s in sections if s.expected_slots for _, p in s.expected_slots)
 
 
 def test_mock_truth_is_consistent() -> None:
@@ -83,4 +112,7 @@ def test_mock_truth_is_consistent() -> None:
             assert s.expected_slots == frozenset()
         else:
             assert s.expected_slots
-            assert all(1 <= p <= config.MAX_PERIOD and 0 <= d < len(config.DAYS) for d, p in s.expected_slots)
+            assert all(
+                config.MIN_PERIOD <= p <= config.MAX_PERIOD and 0 <= d < len(config.DAYS)
+                for d, p in s.expected_slots
+            )
