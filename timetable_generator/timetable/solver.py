@@ -213,9 +213,28 @@ def _precheck(groups: Sequence[CourseGroup], options: SolverOptions) -> list[str
         problems.append(f"필수 과목 학점 합({required_min:g})이 최대 학점({options.max_credits:g})을 넘습니다.")
     if options.max_courses is not None and len(required) > options.max_courses:
         problems.append(f"필수 과목 수({len(required)})가 최대 과목 수({options.max_courses})를 넘습니다.")
-    reachable = sum(g.max_credits for g in groups)
+    # 교양 상한·과목 수 상한을 반영한 최대 가능 학점
+    general = sum(_category_max(g, Category.GENERAL) for g in groups)
+    others = sum(_category_max(g, Category.GENERAL, invert=True) for g in groups)
+    general_used = general if options.max_general_credits is None else min(general, options.max_general_credits)
+    reachable = others + general_used
+    if options.max_courses is not None:
+        largest = sorted((g.max_credits for g in groups), reverse=True)[: options.max_courses]
+        reachable = min(reachable, sum(largest))
     if reachable < options.min_credits:
-        problems.append(f"후보를 모두 넣어도 {reachable:g}학점이라 최소 학점({options.min_credits:g})에 못 미칩니다.")
+        detail = f"전공·기타 {others:g} + 교양 {general_used:g}"
+        if options.max_general_credits is not None and general > options.max_general_credits:
+            detail += f", 교양 상한 {options.max_general_credits:g}"
+        if options.max_courses is not None:
+            detail += f", 최대 {options.max_courses}과목"
+        problems.append(
+            f"후보를 모두 넣어도 최대 {reachable:g}학점({detail})이라 최소 학점({options.min_credits:g})에 못 미칩니다."
+        )
+    major = sum(_category_max(g, Category.MAJOR) for g in groups)
+    if major < options.min_major_credits:
+        problems.append(
+            f"전공 후보를 모두 넣어도 {major:g}학점이라 전공 최소 학점({options.min_major_credits:g})에 못 미칩니다."
+        )
     return problems
 
 

@@ -315,9 +315,12 @@ def test_required_conflict_is_explained() -> None:
 @pytest.mark.parametrize(
     ("options", "message"),
     [
-        (SolverOptions(min_credits=20, max_credits=25), "최소 학점"),
+        (SolverOptions(min_credits=20, max_credits=25), "최대 12학점(전공·기타 6 + 교양 6)"),
+        (SolverOptions(min_credits=10, max_credits=12, max_general_credits=3), "교양 상한 3"),
+        (SolverOptions(min_credits=10, max_credits=12, max_courses=3), "최대 3과목"),
         (SolverOptions(min_credits=0, max_credits=2), "최대 학점"),
         (SolverOptions(min_credits=0, max_credits=9, max_courses=1), "최대 과목 수"),
+        (SolverOptions(min_credits=0, max_credits=12, min_major_credits=9), "전공 최소 학점"),
     ],
 )
 def test_prechecks(options: SolverOptions, message: str) -> None:
