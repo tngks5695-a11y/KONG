@@ -2,7 +2,7 @@
 
 학교 포털의 개설강의 목록(.xlsx)을 읽어서 사용자 조건을 모두 만족하는 시간표 조합을 만들고, 선호도 점수 순서로 보여 줍니다.
 
-> 단계별로 개발하고 있습니다. 지금은 **Phase 2(강의시간 파서)** 까지 끝났습니다. 문제 정의, 알고리즘, 성능 표는 Phase 6에서 채웁니다.
+> 단계별로 개발하고 있습니다. 지금은 **Phase 3(사전 필터 + 조합 탐색)** 까지 끝났습니다. 선호도 점수(Phase 4), 화면(Phase 5), 문서 정리(Phase 6)가 남았습니다.
 
 ## 실행 방법 (현재 단계)
 
@@ -14,6 +14,12 @@ python -m timetable.loader 개설강좌.xlsx --issues   # 구조 분석: 헤더 
 python -m timetable.parser 개설강좌.xlsx            # 강의시간 파싱 요약과 실패 리포트
 python -m timetable.mock_data --out data            # mock 엑셀 2개 생성 (50강좌, 200강좌)
 python -m pytest                                    # 테스트
+
+# 조합 탐색 (점수는 Phase 4 전까지 임시로 총학점)
+python -m timetable.solver 개설강좌.xlsx --dept 컴퓨터공학과 --grade 2 --min 15 --max 18 \
+    --free-days 금 --avoid 0,1 --max-general 6 --timeout 10 --top 5 --merge
+
+python benchmarks/bench_solver.py --real 개설강좌.xlsx  # 성능 측정(가지치기 on/off, 정렬 기준)
 
 # 실제 포털 파일로 회귀 테스트 (파일은 저장소에 넣지 않음)
 TIMETABLE_REAL_XLSX=/경로/개설강좌.xlsx python -m pytest -k real
@@ -27,9 +33,12 @@ TIMETABLE_REAL_XLSX=/경로/개설강좌.xlsx python -m pytest -k real
 | `timetable/models.py` | `Course`, `Category`, `TimeStatus`, 비트마스크 헬퍼 | 1, 2 |
 | `timetable/loader.py` | 엑셀 로드, 헤더 행 탐지, 컬럼 자동 매핑, 값 정규화, 행 병합, 구조 분석 리포트 | 1, 2 |
 | `timetable/parser.py` | 강의시간 파싱, 로더 테이블 → `Course` 변환, 파싱 실패 리포트 | 2 |
+| `timetable/filters.py` | 사전 필터(학과·학년·캠퍼스·주야·시간 상태·공강·기피 교시·제외·필수), 과목코드별 그룹 | 3 |
+| `timetable/solver.py` | 백트래킹 조합 탐색, 가지치기 3종, 상위 K개 min-heap, 시간 제한, 분반 묶기 | 3 |
 | `timetable/mock_data.py` | mock 개설강의 엑셀 생성기 (강좌마다 정답 슬롯 포함) | 1, 2 |
+| `benchmarks/bench_solver.py` | 가지치기 on/off·그룹 정렬 기준별 노드 수와 시간 측정 | 3 |
 | `tests/g1_fixture.py` | 실제 포털 파일과 같은 구조(헤더 36개, 2단 헤더, Y/N 컬럼)의 작은 엑셀. 값은 지어낸 것 | 2 |
-| `filters.py`, `solver.py`, `scorer.py`, `exporter.py`, `app.py` | | 3~5 |
+| `scorer.py`, `exporter.py`, `app.py` | | 4~5 |
 
 ## 입력 파일
 

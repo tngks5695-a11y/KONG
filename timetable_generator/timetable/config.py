@@ -374,7 +374,28 @@ MOCK_SECTION_WEIGHTS: Final[tuple[float, ...]] = (0.40, 0.35, 0.18, 0.07)
 MOCK_REPEAT_HEADER_EVERY: Final[int] = 100
 
 # ---------------------------------------------------------------------------
-# 5. 이후 Phase 기본값 (요구사항에서 정해진 값)
+# 5. 사전 필터
 # ---------------------------------------------------------------------------
 
+#: 원격 강좌 등 캠퍼스와 무관한 강좌의 캠퍼스 표기(실제 데이터: "공통").
+COMMON_CAMPUSES: Final[frozenset[str]] = frozenset({"공통"})
+#: 주야 구분에서 야간을 뜻하는 값.
+NIGHT_LABEL: Final[str] = "야간"
+#: 야간 포함 여부 자동 판단: 선택 학과 전공 분반 중 야간 비율이 이 값 이상이면 야간 포함.
+#: (실제 데이터에서 야간 과정은 "경영학과"처럼 이름만으로 구분되는 별도 학과다.)
+AUTO_NIGHT_RATIO: Final[float] = 0.5
+
+# ---------------------------------------------------------------------------
+# 6. 조합 탐색
+# ---------------------------------------------------------------------------
+
+#: 학점 범위 기본값 [가정] 학교 수강신청 안내문(학기당 신청 한도)을 받으면 맞춘다.
+DEFAULT_MIN_CREDITS: Final[float] = 15
+DEFAULT_MAX_CREDITS: Final[float] = 18
 DEFAULT_TOP_K: Final[int] = 50
+#: UI에서 쓸 탐색 시간 제한 기본값(초). 솔버 자체 기본값은 무제한(None).
+DEFAULT_TIMEOUT_SEC: Final[float] = 10.0
+#: 선택 그룹 정렬 기준 기본값(solver.GROUP_ORDERS 중 하나). 노드 수 측정으로 정한다.
+DEFAULT_GROUP_ORDER: Final[str] = "largest_credits"
+#: 이 노드 수마다 시간 제한을 확인한다(2의 거듭제곱 - 1 마스크).
+SOLVER_TIME_CHECK_MASK: Final[int] = 4095
