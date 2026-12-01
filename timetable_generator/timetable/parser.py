@@ -6,8 +6,8 @@
 - 교시 목록/범위: ``"월1,2,3 수4"``, ``"월1-3"``, ``"월1~3교시"``, ``"화3,4, 목3,4"``, ``"화3,4/목3,4"``
 - 괄호 교시: ``"월(1,2)화(3)"``
 - 강의실 포함: ``"월1,2(공학관301) 수3"`` → 괄호 안이 교시가 아니면 강의실로 분리
-- 시각: ``"월 09:00~10:50"`` → 교시표(config.PeriodSchedule)로 환산. 교시 경계와 어긋나면
-  조금이라도 겹치는 교시를 모두 차지한 것으로 본다(보수적).
+- 시각: ``"월 09:00~10:50"`` → 그 요일의 교시표(config.PeriodSchedule)로 환산. 교시 경계와
+  어긋나면 조금이라도 겹치는 교시를 모두 차지한 것으로 본다(보수적).
 - 야간 문자 교시: ``"목A,B"`` (config.NIGHT_PERIOD_LABELS)
 - 요일/교시 접미사: ``"월요일 1,2교시"``
 - 시간 없음: 빈 값 → EMPTY, ``"원격"``·``"온라인(비대면)"`` → ONLINE, ``"미정"``·``"TBA"`` → TBA
@@ -32,7 +32,7 @@ import pandas as pd
 
 from timetable import config
 from timetable.config import DEFAULT_PERIOD_SCHEDULE, PeriodSchedule
-from timetable.models import Course, Slot, TimeStatus, slots_to_mask
+from timetable.models import Course, Slot, TimeStatus, slot_bit, slots_to_mask
 
 _DAY_CHARS = "".join(config.DAYS)
 _NIGHT_LETTERS = "".join(config.NIGHT_PERIOD_LABELS)
@@ -161,8 +161,8 @@ def _period_value(token: str, schedule: PeriodSchedule) -> int:
     return value
 
 
-def _clock_periods(match: re.Match[str], schedule: PeriodSchedule) -> list[int]:
-    """"HH:MM~HH:MM"을 겹치는 교시 목록으로."""
+def _clock_periods(match: re.Match[str], schedule: PeriodSchedule, day: int | None) -> list[int]:
+    """"HH:MM~HH:MM"을 그 요일 교시표에서 겹치는 교시 목록으로."""
     h1, m1, h2, m2 = (int(match.group(g)) for g in ("h1", "m1", "h2", "m2"))
     fragment = match.group("clock")
     if max(h1, h2) > MAX_HOUR or max(m1, m2) >= MINUTES_PER_HOUR:
@@ -170,7 +170,7 @@ def _clock_periods(match: re.Match[str], schedule: PeriodSchedule) -> list[int]:
     start, end = h1 * MINUTES_PER_HOUR + m1, h2 * MINUTES_PER_HOUR + m2
     if start >= end:
         raise TimeParseError("시작 시각이 끝 시각보다 늦음", fragment)
-    periods = schedule.periods_overlapping(start, end)
+    periods = schedule.periods_overlapping(start, end, day)
     if not periods:
         raise TimeParseError("교시표 범위 밖 시각", fragment)
     return periods
@@ -212,7 +212,7 @@ def parse_time(text: str, schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE) ->
                 raise TimeParseError("교시가 없는 요일", day_text)
             day, day_text, day_has_periods = config.DAYS.index(fragment), fragment, False
         elif kind == "clock":
-            add(_clock_periods(match, schedule), fragment)
+            add(_clock_periods(match, schedule, day), fragment)
         elif kind == "range":
             low = _period_value(match.group("lo"), schedule)
             high = _period_value(match.group("hi"), schedule)
@@ -312,6 +312,17 @@ def build_courses(
     - 시간이 지정된 원격 강의는 slots를 유지한다(충돌 검사 대상).
     """
     result = CourseBuildResult()
+    clash_cache: dict[Slot, int] = {}
+
+    def clash_mask(slots: frozenset[Slot]) -> int:
+        mask = 0
+        for slot in slots:
+            if slot not in clash_cache:
+                day, period = slot
+                clash_cache[slot] = sum(1 << slot_bit(day, q) for q in schedule.overlapping(day, period))
+            mask |= clash_cache[slot]
+        return mask
+
     for rec in table.to_dict("records"):
         try:
             parsed = parse_time(rec["raw_time"], schedule)
@@ -348,6 +359,7 @@ def build_courses(
                 day_night=rec["day_night"],
                 curriculum=rec["curriculum"],
                 notes=rec["notes"],
+                conflict_mask=clash_mask(parsed.slots),
             )
         )
     return result

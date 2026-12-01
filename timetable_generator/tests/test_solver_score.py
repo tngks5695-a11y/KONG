@@ -16,6 +16,7 @@ from timetable.mock_data import generate_sections, write_variant_a
 from timetable.models import Category
 from timetable.parser import build_courses
 from timetable.scorer import ScoreOptions, Scorer
+from timetable.models import slot_bit as solver_slot_bit
 from timetable.solver import SolverOptions, order_groups, solve, violations
 
 
@@ -198,3 +199,23 @@ def test_g1_like_scored_end_to_end(g1_like_xlsx: Path) -> None:
     assert result.combinations
     top = result.combinations[0]
     assert top.breakdown.total == top.score and 0 <= top.breakdown.percent <= 100
+
+
+def test_saturday_day_and_night_periods_conflict() -> None:
+    """토 5교시(13:00-13:50)와 토 10교시(13:00-13:45)는 교시 번호가 달라도 함께 들 수 없다."""
+    schedule = config.DEFAULT_PERIOD_SCHEDULE
+    sat = config.SATURDAY_INDEX
+
+    def course(code: str, period: int, category: Category = Category.MAJOR):
+        base = make_course(code, slots={(sat, period)}, category=category)
+        clash = 0
+        for q in schedule.overlapping(sat, period):
+            clash |= 1 << solver_slot_bit(sat, q)
+        return replace(base, conflict_mask=clash)
+
+    groups = [group(course("DAY5", 5)), group(course("NIGHT10", 10)), group(course("NIGHT11", 11))]
+    options = SolverOptions(min_credits=6, max_credits=6, top_k=100)
+    result = solve(groups, options, scorer=Scorer())
+    combos = {frozenset(c.codes) for c in result.combinations}
+    assert combos == {frozenset({"DAY5", "NIGHT11"}), frozenset({"NIGHT10", "NIGHT11"})}
+    assert violations([groups[0].sections[0], groups[1].sections[0]], options) != []

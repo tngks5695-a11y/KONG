@@ -51,13 +51,19 @@ def minutes_to_hhmm(total: int) -> str:
     return f"{total // MINUTES_PER_HOUR:02d}:{total % MINUTES_PER_HOUR:02d}"
 
 
+PeriodTimes = Mapping[int, tuple[str, str]]
+"""교시 → ("HH:MM" 시작, "HH:MM" 끝)."""
+
+
 @dataclass(frozen=True)
 class PeriodSchedule:
     """교시별 시작/종료 시각표.
 
-    [가정] 기본값은 1교시 09:00 시작, 50분 수업 + 10분 휴식(교시 간격 60분).
-    0교시는 08:00, 15교시는 23:00이 된다. 학교 공식 교시표(수강신청 안내문)를 받으면
-    ``explicit_starts``에 교시별 시작 시각을 직접 넣는다.
+    ``times``에 적힌 교시는 그 시각을, 없는 교시는 ``first_period_start``(1교시 시작)부터
+    ``class_minutes`` 수업 + ``break_minutes`` 휴식 간격으로 계산한다. ``day_times``는 요일별
+    예외(예: 토요일 야간 교시는 오후에 열림)다. 같은 요일 안에서 서로 다른 교시의 실제 시각이
+    겹칠 수 있으므로(토 5교시 13:00-13:50과 토 10교시 13:00-13:45) 시간 충돌은 ``overlapping``으로
+    판정한다.
     """
 
     first_period_start: str = "09:00"  # 1교시 시작
@@ -65,39 +71,80 @@ class PeriodSchedule:
     break_minutes: int = 10
     min_period: int = MIN_PERIOD
     max_period: int = MAX_PERIOD
-    explicit_starts: Mapping[int, str] = field(default_factory=dict)
+    times: PeriodTimes = field(default_factory=dict)
+    day_times: Mapping[int, PeriodTimes] = field(default_factory=dict)
 
-    def start_minutes(self, period: int) -> int:
-        """``period`` 교시의 시작 시각(분)."""
-        if period in self.explicit_starts:
-            return hhmm_to_minutes(self.explicit_starts[period])
+    def interval(self, period: int, day: int | None = None) -> tuple[int, int]:
+        """``period`` 교시의 (시작, 끝) 시각(자정 기준 분). ``day``를 주면 요일별 예외를 쓴다."""
+        if day is not None and period in self.day_times.get(day, {}):
+            start, end = self.day_times[day][period]
+            return hhmm_to_minutes(start), hhmm_to_minutes(end)
+        if period in self.times:
+            start, end = self.times[period]
+            return hhmm_to_minutes(start), hhmm_to_minutes(end)
         step = self.class_minutes + self.break_minutes
-        return hhmm_to_minutes(self.first_period_start) + (period - 1) * step
+        start_minutes = hhmm_to_minutes(self.first_period_start) + (period - 1) * step
+        return start_minutes, start_minutes + self.class_minutes
 
-    def end_minutes(self, period: int) -> int:
+    def start_minutes(self, period: int, day: int | None = None) -> int:
+        """``period`` 교시의 시작 시각(분)."""
+        return self.interval(period, day)[0]
+
+    def end_minutes(self, period: int, day: int | None = None) -> int:
         """``period`` 교시의 수업 종료 시각(분)."""
-        return self.start_minutes(period) + self.class_minutes
+        return self.interval(period, day)[1]
 
     def periods(self) -> range:
         """지원하는 교시 번호 범위(min_period..max_period)."""
         return range(self.min_period, self.max_period + 1)
 
-    def periods_overlapping(self, start: int, end: int) -> list[int]:
+    def periods_overlapping(self, start: int, end: int, day: int | None = None) -> list[int]:
         """[start, end) 시각(분)과 조금이라도 겹치는 교시 목록.
 
         교시 경계와 맞지 않는 시각(예: 10:30~11:45)은 겹치는 교시를 모두 차지한 것으로 본다
         (충돌 검사에서 놓치지 않는 보수적 규칙).
         """
-        return [p for p in self.periods() if self.start_minutes(p) < end and self.end_minutes(p) > start]
+        found = []
+        for period in self.periods():
+            p_start, p_end = self.interval(period, day)
+            if p_start < end and p_end > start:
+                found.append(period)
+        return found
 
-    def label(self, period: int) -> str:
+    def overlapping(self, day: int, period: int) -> list[int]:
+        """같은 요일에서 ``period`` 교시와 실제 시각이 겹치는 교시(자기 자신 포함)."""
+        return self.periods_overlapping(*self.interval(period, day), day)
+
+    def label(self, period: int, day: int | None = None) -> str:
         """교시 표시용 문자열. 예: ``"1교시 09:00-09:50"``."""
-        start = minutes_to_hhmm(self.start_minutes(period))
-        end = minutes_to_hhmm(self.end_minutes(period))
-        return f"{period}교시 {start}-{end}"
+        start, end = self.interval(period, day)
+        return f"{period}교시 {minutes_to_hhmm(start)}-{minutes_to_hhmm(end)}"
 
 
-DEFAULT_PERIOD_SCHEDULE: Final[PeriodSchedule] = PeriodSchedule()
+#: 국립공주대학교 2026학년도 2학기 수강신청 안내문 'XIII. 강의시간' 표.
+#: 0~9교시: 50분 수업 + 10분 휴식(08:00부터). 10~14교시(야간): 45분 수업 + 5분 휴식(18:00부터).
+#: 15교시는 표에 없어 같은 간격으로 이어 붙였다 [추정].
+KNU_PERIOD_TIMES: Final[PeriodTimes] = MappingProxyType(
+    {
+        0: ("08:00", "08:50"), 1: ("09:00", "09:50"), 2: ("10:00", "10:50"), 3: ("11:00", "11:50"),
+        4: ("12:00", "12:50"), 5: ("13:00", "13:50"), 6: ("14:00", "14:50"), 7: ("15:00", "15:50"),
+        8: ("16:00", "16:50"), 9: ("17:00", "17:50"),
+        10: ("18:00", "18:45"), 11: ("18:50", "19:35"), 12: ("19:40", "20:25"), 13: ("20:30", "21:15"),
+        14: ("21:20", "22:05"), 15: ("22:10", "22:55"),
+    }
+)
+#: 같은 안내문: 토요일 야간 교시(10~14교시)는 13:00부터 45분 수업 + 5분 휴식. 15교시는 [추정].
+KNU_SATURDAY_NIGHT_TIMES: Final[PeriodTimes] = MappingProxyType(
+    {
+        10: ("13:00", "13:45"), 11: ("13:50", "14:35"), 12: ("14:40", "15:25"), 13: ("15:30", "16:15"),
+        14: ("16:20", "17:05"), 15: ("17:10", "17:55"),
+    }
+)
+SATURDAY_INDEX: Final[int] = DAYS.index("토")
+
+DEFAULT_PERIOD_SCHEDULE: Final[PeriodSchedule] = PeriodSchedule(
+    times=KNU_PERIOD_TIMES, day_times=MappingProxyType({SATURDAY_INDEX: KNU_SATURDAY_NIGHT_TIMES})
+)
 
 # ---------------------------------------------------------------------------
 # 2. 표준 필드와 컬럼 매핑
@@ -389,9 +436,22 @@ AUTO_NIGHT_RATIO: Final[float] = 0.5
 # 6. 조합 탐색
 # ---------------------------------------------------------------------------
 
-#: 학점 범위 기본값 [가정] 학교 수강신청 안내문(학기당 신청 한도)을 받으면 맞춘다.
+#: 학점 범위 기본값. 최대 18학점은 학칙 기준학점과 같고, 최소 15학점은 화면 기본 선호값이다
+#: (학칙 최저는 아래 REG_MIN_CREDITS).
 DEFAULT_MIN_CREDITS: Final[float] = 15
 DEFAULT_MAX_CREDITS: Final[float] = 18
+
+#: 국립공주대학교 2026학년도 2학기 수강신청 안내문 '6. 유의 사항' 학점 규정(화면 경고용).
+REG_MIN_CREDITS: Final[float] = 10  # 최저 신청 학점
+REG_MIN_CREDITS_SENIOR: Final[float] = 3  # 4학년 이상(건축학과 5학년 이상)
+REG_MAX_CREDITS: Final[float] = 18  # 기준학점: 졸업 120~140학점 학과
+REG_MAX_CREDITS_160: Final[float] = 20  # 졸업 160학점 학과
+REG_CARRYOVER_MAX: Final[float] = 3  # 학점이월: 직전 학기 미사용분 최대 3학점
+REG_MAX_WITH_CARRYOVER: Final[float] = 24  # 이월 포함 최대(건축학과 26)
+REG_ACADEMIC_WARNING_PENALTY: Final[float] = 3  # 직전 학기 학사경고자는 최대 학점에서 3학점 제한
+#: 한국열린사이버대(OCU) 개설 과목(목록의 "(타)" 과목): 2017학년도 입학자부터 학기당 3학점, 졸업까지 9학점.
+REG_OCU_MAX_CREDITS: Final[float] = 3
+OCU_NAME_PREFIX: Final[str] = "(타)"
 DEFAULT_TOP_K: Final[int] = 50
 #: UI에서 쓸 탐색 시간 제한 기본값(초). 솔버 자체 기본값은 무제한(None).
 DEFAULT_TIMEOUT_SEC: Final[float] = 10.0

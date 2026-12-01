@@ -110,6 +110,9 @@ class Course:
         day_night: 주야 구분 원문(주간/야간).
         curriculum: 교육과정구분 원문(예: 균형교양선택, 전공핵심).
         notes: 수강참고사항 원문(수강 제한 안내 등).
+        conflict_mask: 같은 요일에 실제 시각이 겹치는 교시까지 넓힌 마스크(None이면 time_mask).
+            예: 토 10교시(13:00-13:45)는 토 5교시(13:00-13:50)와 겹친다. 충돌은 한쪽의 clash_mask와
+            다른 쪽의 time_mask로 판정한다(clash_mask는 상대가 차지하면 겹치는 교시를 모두 포함).
     """
 
     code: str
@@ -134,6 +137,7 @@ class Course:
     day_night: str = ""
     curriculum: str = ""
     notes: str = field(default="", compare=False)
+    conflict_mask: int | None = field(default=None, compare=False)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -155,6 +159,11 @@ class Course:
         """교양 과목 여부."""
         return self.category is Category.GENERAL
 
+    @property
+    def clash_mask(self) -> int:
+        """시간 충돌 검사용 마스크(실제 시각이 겹치는 같은 요일 교시 포함)."""
+        return self.time_mask if self.conflict_mask is None else self.conflict_mask
+
     def conflicts_with(self, other: "Course") -> bool:
-        """두 강좌의 수업 시간이 한 칸이라도 겹치는지."""
-        return (self.time_mask & other.time_mask) != 0
+        """두 강좌의 수업 시간이 실제로 겹치는지(같은 요일 다른 교시라도 시각이 겹치면 충돌)."""
+        return (self.clash_mask & other.time_mask) != 0

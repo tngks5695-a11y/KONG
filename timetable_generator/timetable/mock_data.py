@@ -257,7 +257,7 @@ def render_clock(s: Schedule, letters: bool, room: str) -> str:
         return render_comma(s, letters, room)
     sched = DEFAULT_PERIOD_SCHEDULE
     return ", ".join(
-        f"{config.DAYS[d]} {minutes_to_hhmm(sched.start_minutes(ps[0]))}~{minutes_to_hhmm(sched.end_minutes(ps[-1]))}"
+        f"{config.DAYS[d]} {minutes_to_hhmm(sched.start_minutes(ps[0], d))}~{minutes_to_hhmm(sched.end_minutes(ps[-1], d))}"
         for d, ps in s.items()
     )
 

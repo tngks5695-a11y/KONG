@@ -388,7 +388,7 @@ def _required_conflict(groups: Sequence[CourseGroup]) -> str | None:
     for choice in itertools.product(*(g.sections for g in required)):
         mask, ok = 0, True
         for course in choice:
-            if mask & course.time_mask:
+            if mask & course.clash_mask:
                 ok = False
                 break
             mask |= course.time_mask
@@ -480,6 +480,9 @@ def _search(
         )
         for g in ordered
     ]
+    # 시간 충돌은 '후보의 clash_mask & 고른 강좌들의 time_mask'로 본다(같은 요일 다른 교시라도
+    # 실제 시각이 겹치면 충돌). 평일처럼 교시끼리 안 겹치면 clash_mask == time_mask.
+    clash = [tuple(c.clash_mask for c in g.sections) for g in ordered]
     is_required = [g.required for g in ordered]
     suf_major = _suffix_sums([_category_max(g, Category.MAJOR) for g in ordered])
     suf_general = _suffix_sums([_category_max(g, Category.GENERAL) for g in ordered])
@@ -581,7 +584,9 @@ def _search(
             if jump > i:  # i..jump-1 그룹은 새 요일을 여는 분반뿐 → 모두 '선택 안 함'
                 dfs(jump, mask, cr, major, general, count, online, feat, adjacent, conflict)
                 return
-        for smask, scr, is_major, is_general, is_online, sfeat, sadjacent, course in sections[i]:
+        for (smask, scr, is_major, is_general, is_online, sfeat, sadjacent, course), sclash in zip(
+            sections[i], clash[i]
+        ):
             if same_days and sfeat & DAY_FIELD & ~feat:
                 continue
             ncr = cr + scr
@@ -589,7 +594,7 @@ def _search(
             nonline = online + is_online
             if p_upper and (ncr > max_cr or ngen > max_gen or count >= max_n or nonline > max_online):
                 continue
-            hit = smask & mask
+            hit = sclash & mask
             if hit and p_conflict:
                 continue
             chosen.append(course)
@@ -693,7 +698,7 @@ def violations(courses: Sequence[Course], options: SolverOptions) -> list[str]:
         found.append("같은 과목코드 중복")
     mask = 0
     for course in courses:
-        if mask & course.time_mask:
+        if mask & course.clash_mask:
             found.append(f"시간 충돌: {course.code}-{course.section}")
         mask |= course.time_mask
     credits = sum(c.credits for c in courses)

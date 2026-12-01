@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -66,7 +67,8 @@ VALID_CASES = [
     # 시각 → 교시 (기본 교시표: 1교시 09:00, 50분 + 10분)
     ("월 09:00~10:50", {MON: [1, 2]}),
     ("월 09:00~10:50, 수 09:00~09:50", {MON: [1, 2], WED: [1]}),
-    ("목 18:00-19:50", {THU: [10, 11]}),
+    ("목 18:00-19:35", {THU: [10, 11]}),  # 야간 45분 수업: 10교시 18:00-18:45, 11교시 18:50-19:35
+    ("목 18:00-19:50", {THU: [10, 11, 12]}),  # 12교시(19:40-20:25)와 10분 겹침
     ("화 10:30~11:45", {TUE: [2, 3]}),  # 경계와 어긋난 시각 → 겹치는 교시 모두
     ("금 08:00~08:50", {FRI: [0]}),
     # 야간 문자 교시
@@ -287,3 +289,51 @@ def test_real_portal_file() -> None:
     assert len(result.courses) == len(loaded.table)
     for course in result.scheduled:
         assert course.slots and course.time_mask == slots_to_mask(course.slots)
+
+
+# ---------------------------------------------------------------------------
+# 공식 교시표(2026-2 수강신청 안내문)와 토요일 야간 교시
+# ---------------------------------------------------------------------------
+
+
+def test_official_period_table() -> None:
+    schedule = config.DEFAULT_PERIOD_SCHEDULE
+    assert schedule.label(0) == "0교시 08:00-08:50"
+    assert schedule.label(9) == "9교시 17:00-17:50"
+    assert schedule.label(10) == "10교시 18:00-18:45"
+    assert schedule.label(14) == "14교시 21:20-22:05"
+    assert schedule.label(10, SAT) == "10교시 13:00-13:45"  # 토요일 야간 교시는 오후
+    assert schedule.label(5, SAT) == "5교시 13:00-13:50"
+    assert config.LUNCH_PERIODS == (4, 5)  # 12:00, 13:00
+
+
+def test_overlapping_periods_on_saturday() -> None:
+    schedule = config.DEFAULT_PERIOD_SCHEDULE
+    assert schedule.overlapping(SAT, 10) == [5, 10]
+    assert schedule.overlapping(SAT, 11) == [6, 11]  # 13:50-14:35: 5교시(13:50 끝)와는 안 겹침
+    assert schedule.overlapping(SAT, 12) == [6, 7, 12]
+    assert schedule.overlapping(MON, 10) == [10]  # 평일은 교시끼리 겹치지 않음
+    assert parse_time("토 13:00~13:45").slots == slots_of({SAT: [5, 10]})  # 시각 표기는 보수적으로
+
+
+def test_saturday_clash_masks_from_build_courses(g1_like_xlsx: Path) -> None:
+    from tests.course_factory import make_course
+    from timetable.models import slots_to_mask
+
+    def course(code: str, slots: dict[int, list[int]]):
+        built = make_course(code, slots=slots_of(slots))
+        clash = 0
+        for day, period in built.slots:
+            for q in config.DEFAULT_PERIOD_SCHEDULE.overlapping(day, period):
+                clash |= slots_to_mask([(day, q)])
+        return replace(built, conflict_mask=clash)
+
+    day5, night10, night11 = course("D5", {SAT: [5]}), course("N10", {SAT: [10]}), course("N11", {SAT: [11]})
+    assert day5.conflicts_with(night10) and night10.conflicts_with(day5)
+    assert not day5.conflicts_with(night11) and not night11.conflicts_with(day5)
+    weekday = course("W", {MON: [5]})
+    assert not weekday.conflicts_with(course("W10", {MON: [10]}))
+    # build_courses가 실제로 conflict_mask를 채운다
+    built = build_courses(load_course_table(g1_like_xlsx).table).courses
+    early = next(c for c in built if c.code == "0451001")  # 토0 토1 토2
+    assert early.conflict_mask == early.time_mask  # 0~2교시는 다른 교시와 안 겹침
