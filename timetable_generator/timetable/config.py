@@ -399,3 +399,48 @@ DEFAULT_TIMEOUT_SEC: Final[float] = 10.0
 DEFAULT_GROUP_ORDER: Final[str] = "largest_credits"
 #: 이 노드 수마다 시간 제한을 확인한다(2의 거듭제곱 - 1 마스크).
 SOLVER_TIME_CHECK_MASK: Final[int] = 4095
+#: 한 조합에 넣을 수 있는 '수업 칸 없는 강좌'(원격·시간 없음·미정) 최대 수.
+#: 원격 강좌는 등교 일수·공강 점수를 깎지 않아 점수만으로는 계속 끼어들기 때문에 둔다. None이면 제한 없음.
+DEFAULT_MAX_ONLINE_COURSES: Final[int] = 2
+
+# ---------------------------------------------------------------------------
+# 7. 선호도 점수 (score = Σ wᵢ·fᵢ, 각 fᵢ는 0~1, 높을수록 좋음)
+# ---------------------------------------------------------------------------
+
+#: 점수 항목 순서와 표시명.
+SCORE_KEYS: Final[tuple[str, ...]] = ("days", "gaps", "consecutive", "lunch", "early")
+SCORE_LABELS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "days": "등교 일수",
+        "gaps": "우주공강",
+        "consecutive": "연강",
+        "lunch": "점심시간",
+        "early": "이른 수업",
+    }
+)
+#: 가중치 기본값(사용자가 조정). [가정] 모두 1로 시작.
+DEFAULT_SCORE_WEIGHTS: Final[Mapping[str, float]] = MappingProxyType(
+    {"days": 1.0, "gaps": 1.0, "consecutive": 1.0, "lunch": 1.0, "early": 1.0}
+)
+
+#: 등교 일수 정규화: 이 일수 이하면 1, SCORE_DAYS_WORST 이상이면 0, 사이는 직선. [가정]
+SCORE_DAYS_BEST: Final[int] = 1
+SCORE_DAYS_WORST: Final[int] = 5
+#: 우주공강(주당 빈 교시 합) 정규화: 0이면 1, 이 값 이상이면 0. [가정]
+SCORE_GAP_CAP: Final[int] = 10
+#: 연강 정규화(이어지는 수업 횟수 또는 초과 교시 수): 0이면 1, 이 값 이상이면 0. [가정]
+SCORE_CONSECUTIVE_CAP: Final[int] = 5
+#: 점심 못 먹는 날 수·이른 수업 날 수 정규화: 0일이면 1, 이 일수 이상이면 0.
+SCORE_DAY_COUNT_CAP: Final[int] = 5
+
+#: 점심시간 교시 [가정] 1교시 09:00 기준 4교시(12:00)·5교시(13:00). 이 중 하나라도 비면 점심 가능.
+LUNCH_PERIODS: Final[tuple[int, ...]] = (4, 5)
+#: 이른 수업으로 볼 교시(0교시 포함).
+EARLY_PERIODS: Final[tuple[int, ...]] = (0, 1)
+
+#: 연강 방식: 'minimize' = 서로 다른 수업이 쉬는 교시 없이 이어지는 횟수를 줄임,
+#: 'max_run' = 연속 수업이 N교시를 넘는 만큼 감점.
+CONSECUTIVE_MINIMIZE: Final[str] = "minimize"
+CONSECUTIVE_MAX_RUN: Final[str] = "max_run"
+DEFAULT_CONSECUTIVE_MODE: Final[str] = CONSECUTIVE_MINIMIZE
+DEFAULT_MAX_CONSECUTIVE: Final[int] = 3

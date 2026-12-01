@@ -5,18 +5,32 @@
     순서대로 '분반 중 1개' 또는 '선택 안 함'으로 분기한다. 노드 = dfs 호출 1회.
 
 가지치기(``SolverOptions.prune_*``로 각각 끌 수 있음 → 성능 비교용):
-    1. 학점 상한(prune_credit_upper): 분반을 넣으면 최대 학점·교양 최대 학점·최대 과목 수를
-       넘는 가지는 즉시 중단. 남은 그룹 중 어느 분반도 더 넣을 수 없으면(학점 또는 과목 수가 꽉 참)
-       나머지는 모두 '선택 안 함'이므로 바로 잎(leaf)으로 판정한다.
+    1. 학점 상한(prune_credit_upper): 분반을 넣으면 최대 학점·교양 최대 학점·최대 과목 수·원격
+       최대 수를 넘는 가지는 즉시 중단. 남은 그룹 중 어느 분반도 더 넣을 수 없으면(학점 또는 과목
+       수가 꽉 참) 나머지는 모두 '선택 안 함'이므로 바로 잎(leaf)으로 판정한다.
     2. 학점 하한(prune_credit_lower): 현재 학점 + 남은 그룹 최대 학점 합(suffix sum, 교양 상한과
        과목 수 상한을 반영)이 최소 학점에 못 미치면 중단. 전공 최소 학점도 같은 방식.
     3. 시간 충돌(prune_conflict): (현재 mask & 후보 mask) != 0이면 그 분반은 건너뜀.
+    4. 점수 상한(prune_score, Scorer가 있을 때, branch and bound): 상위 K개가 찼고 부분 조합의
+       점수 상한(Scorer.upper_bound)이 K번째 점수 이하이면 중단. 동점은 먼저 찾은 조합이 이기므로
+       잘린 가지의 조합은 어차피 결과에 들어갈 수 없다 → 결과는 끈 경우와 같다.
+       - 요일 고정: 등교일이 하루만 늘어도 상한이 K번째 점수 이하로 떨어지면, 이길 수 있는 완성
+         조합은 지금 요일 안에만 수업을 더할 수 있다. 그 요일 안의 분반(원격 포함)으로 최소 학점을
+         못 채우면 중단하고(요일 부분집합 128개별 suffix 합), 새 요일을 여는 분반은 건너뛰며,
+         지금 요일 안에 넣을 분반이 있는 다음 그룹으로 바로 이동한다.
     끈 가지치기의 조건은 잎에서 검사하므로 결과 집합은 항상 같다.
 
+탐색 순서와 시간 제한:
+    전공 최소 학점이 있으면 전공 그룹을 먼저 탐색한다(전공 그룹을 지나면 전공 학점이 모자란 가지가
+    곧바로 잘림). 이 순서는 끝까지 돌 때는 매우 빠르지만, 시간 제한에 걸리는 어려운 경우에는 한
+    전공 조합 아래에 오래 머물러 중간 결과가 나쁠 수 있다. 그래서 시간 제한이 있으면 시간의
+    ``PRIMARY_PHASE_SHARE``만 전공 먼저 순서로 돌고, 끝나지 않으면 남은 시간 동안 섞인 순서로 이어서
+    찾는다(이미 찾은 상위 K개를 그대로 쓰고 같은 조합은 한 번만 넣음).
+
 결과:
-    점수(score_fn, Phase 4에서 선호도 점수로 교체. 기본은 총학점) 상위 K개를 min-heap으로 유지한다.
-    동점이면 먼저 찾은 조합을 남긴다. ``merge_section_variants``를 켜면 과목 구성이 같고 분반만 다른
-    조합을 하나로 묶어(가장 높은 점수의 분반 조합을 대표로) 서로 다른 과목 구성 상위 K개를 고른다.
+    점수(Scorer 또는 score_fn, 둘 다 없으면 총학점) 상위 K개를 min-heap으로 유지한다. 동점이면 먼저
+    찾은 조합을 남긴다. ``merge_section_variants``를 켜면 과목 구성이 같고 분반만 다른 조합을 하나로
+    묶어(가장 높은 점수의 분반 조합을 대표로) 서로 다른 과목 구성 상위 K개를 고른다.
 """
 
 from __future__ import annotations
@@ -35,6 +49,7 @@ from typing import Callable, Iterator, Sequence
 from timetable import config
 from timetable.filters import CourseGroup
 from timetable.models import Category, Course
+from timetable.scorer import DAY_FIELD, N_DAYS, ScoreBreakdown, ScoreOptions, Scorer
 
 ORDER_FEWEST_SECTIONS = "fewest_sections"
 ORDER_LARGEST_CREDITS = "largest_credits"
@@ -47,6 +62,9 @@ ScoreFn = Callable[[Sequence[Course]], float]
 #: Python 3.11+는 파이썬 함수 재귀가 C 스택을 쓰지 않아 한도를 올려도 안전하다.
 RECURSION_MARGIN = 1000
 
+#: 전공 먼저 순서에 쓸 시간 비율(시간 제한이 있고 전공 최소 학점이 있을 때).
+PRIMARY_PHASE_SHARE = 0.3
+
 
 @dataclass(frozen=True)
 class SolverOptions:
@@ -57,11 +75,13 @@ class SolverOptions:
         min_major_credits: 전공 최소 학점(0이면 제약 없음).
         max_general_credits: 교양 최대 학점(None이면 제약 없음).
         max_courses: 최대 과목 수(None이면 제약 없음).
+        max_online_courses: 수업 칸 없는 강좌(원격·시간 없음·미정) 최대 수(None이면 제약 없음).
         top_k: 남길 결과 수.
         timeout_sec: 탐색 시간 제한(초). None이면 무제한. 넘으면 그때까지의 상위 K개를 돌려준다.
         group_order: 선택 그룹 정렬 기준(GROUP_ORDERS).
-        prune_credit_upper, prune_credit_lower, prune_conflict: 가지치기 on/off.
+        prune_credit_upper, prune_credit_lower, prune_conflict, prune_score: 가지치기 on/off.
         merge_section_variants: 과목 구성이 같고 분반만 다른 조합을 하나로 묶기.
+        majors_first: 전공 그룹을 먼저 탐색. None이면 전공 최소 학점이 있을 때만 켠다.
     """
 
     min_credits: float = config.DEFAULT_MIN_CREDITS
@@ -69,13 +89,16 @@ class SolverOptions:
     min_major_credits: float = 0.0
     max_general_credits: float | None = None
     max_courses: int | None = None
+    max_online_courses: int | None = config.DEFAULT_MAX_ONLINE_COURSES
     top_k: int = config.DEFAULT_TOP_K
     timeout_sec: float | None = None
     group_order: str = config.DEFAULT_GROUP_ORDER
     prune_credit_upper: bool = True
     prune_credit_lower: bool = True
     prune_conflict: bool = True
+    prune_score: bool = True
     merge_section_variants: bool = False
+    majors_first: bool | None = None
 
     def validate(self) -> None:
         """조건이 모순이면 ValueError."""
@@ -85,6 +108,8 @@ class SolverOptions:
             raise ValueError("결과 개수(top_k)는 1 이상이어야 합니다.")
         if self.max_courses is not None and self.max_courses < 1:
             raise ValueError("최대 과목 수는 1 이상이어야 합니다.")
+        if self.max_online_courses is not None and self.max_online_courses < 0:
+            raise ValueError("원격(수업 칸 없는) 강좌 최대 수는 0 이상이어야 합니다.")
         if self.max_general_credits is not None and self.max_general_credits < 0:
             raise ValueError("교양 최대 학점은 0 이상이어야 합니다.")
         if self.timeout_sec is not None and self.timeout_sec <= 0:
@@ -94,7 +119,9 @@ class SolverOptions:
 
     def without_pruning(self) -> "SolverOptions":
         """가지치기를 모두 끈 복사본(성능 비교용)."""
-        return replace(self, prune_credit_upper=False, prune_credit_lower=False, prune_conflict=False)
+        return replace(
+            self, prune_credit_upper=False, prune_credit_lower=False, prune_conflict=False, prune_score=False
+        )
 
 
 @dataclass(frozen=True)
@@ -104,6 +131,7 @@ class Combination:
     courses: tuple[Course, ...]  # 과목코드 순
     score: float
     variant_count: int = 1  # merge_section_variants일 때, 같은 과목 구성의 분반 조합 수
+    breakdown: ScoreBreakdown | None = None  # Scorer로 탐색했을 때 항목별 점수
 
     @property
     def credits(self) -> float:
@@ -155,15 +183,117 @@ class SolveResult:
 
     combinations: list[Combination]
     nodes: int
-    solutions: int  # 조건을 만족한 조합 수(분반 조합 단위, 상위 K개로 자르기 전)
+    solutions: int  # 평가한 유효 조합 수(분반 조합 단위, 상위 K개로 자르기 전)
     elapsed_sec: float
     timed_out: bool
     group_count: int
     problems: list[str] = field(default_factory=list)
+    score_pruned: int = 0  # 점수 상한으로 잘라 낸 가지 수
+    phases: int = 0  # 탐색 단계 수(전공 먼저 → 섞인 순서로 이어 찾으면 2)
+
+    @property
+    def exhaustive(self) -> bool:
+        """유효 조합을 빠짐없이 셌는지(시간 제한·점수 가지치기·단계 전환이 없었는지)."""
+        return not self.timed_out and self.score_pruned == 0 and self.phases <= 1
 
 
 class _SearchTimeout(Exception):
     """탐색 시간 제한 초과(내부용)."""
+
+
+@dataclass
+class _Stats:
+    """단계를 넘어 누적하는 탐색 통계."""
+
+    nodes: int = 0
+    solutions: int = 0
+    score_pruned: int = 0
+
+
+class _TopK:
+    """점수 상위 K개 조합(min-heap). 동점이면 먼저 들어온 조합이 남는다.
+
+    merge 모드에서는 과목 구성(과목코드 집합)마다 가장 점수가 높은 분반 조합 하나만 남긴다.
+    ``threshold``는 K개가 찼을 때 새 조합이 넘어야 하는 점수(찼기 전에는 -∞)다.
+    """
+
+    def __init__(self, k: int, merge: bool) -> None:
+        self.k = k
+        self.merge = merge
+        self.heap: list[tuple] = []
+        self.best: dict[frozenset[str], tuple] = {}
+        self.sequence = itertools.count()
+        self.threshold = -math.inf
+        self.dedup = False
+        self.keys: set[frozenset[tuple[str, str]]] = set()
+
+    @staticmethod
+    def _key(courses: Sequence[Course]) -> frozenset[tuple[str, str]]:
+        return frozenset(c.key for c in courses)
+
+    def enable_dedup(self) -> None:
+        """같은 조합을 다시 찾을 수 있는 단계로 넘어갈 때 호출(이후 중복은 무시)."""
+        if not self.merge:
+            self.keys = {self._key(entry[2]) for entry in self.heap}
+        self.dedup = True
+
+    def offer(self, score: float, chosen: Sequence[Course]) -> None:
+        """조합 하나를 상위 K개 후보로 제시한다."""
+        order = -next(self.sequence)
+        if self.merge:
+            self._offer_merge(score, order, chosen)
+            return
+        heap = self.heap
+        if len(heap) >= self.k and (score, order) <= heap[0][:2]:
+            return
+        if self.dedup:
+            key = self._key(chosen)
+            if key in self.keys:
+                return
+            self.keys.add(key)
+        entry = (score, order, tuple(chosen))
+        if len(heap) < self.k:
+            heapq.heappush(heap, entry)
+        else:
+            evicted = heapq.heapreplace(heap, entry)
+            if self.dedup:
+                self.keys.discard(self._key(evicted[2]))
+        if len(heap) >= self.k:
+            self.threshold = heap[0][0]
+
+    def _offer_merge(self, score: float, order: int, chosen: Sequence[Course]) -> None:
+        key = frozenset(c.code for c in chosen)
+        best, heap = self.best, self.heap
+        current = best.get(key)
+        entry = (score, order, key, tuple(chosen))
+        if current is not None:
+            if score <= current[0]:
+                return
+            best[key] = entry
+            heapq.heappush(heap, entry)  # 예전 항목은 stale로 남김(lazy deletion)
+        elif len(best) < self.k:
+            best[key] = entry
+            heapq.heappush(heap, entry)
+        else:
+            self._drop_stale()
+            if (score, order) <= heap[0][:2]:
+                return
+            del best[heapq.heappop(heap)[2]]
+            best[key] = entry
+            heapq.heappush(heap, entry)
+        if len(best) >= self.k:
+            self._drop_stale()
+            self.threshold = heap[0][0]
+
+    def _drop_stale(self) -> None:
+        heap, best = self.heap, self.best
+        while best.get(heap[0][2]) is not heap[0]:
+            heapq.heappop(heap)
+
+    def entries(self) -> list[tuple]:
+        """(점수, 순서, ..., 강좌들) 항목을 점수 높은 순(동점은 먼저 찾은 순)으로."""
+        items = list(self.best.values()) if self.merge else list(self.heap)
+        return sorted(items, key=lambda e: (-e[0], -e[1]))
 
 
 # ---------------------------------------------------------------------------
@@ -171,8 +301,13 @@ class _SearchTimeout(Exception):
 # ---------------------------------------------------------------------------
 
 
-def order_groups(groups: Sequence[CourseGroup], strategy: str) -> list[CourseGroup]:
-    """필수 그룹(분반 수 적은 순)을 앞에, 나머지를 정렬 기준대로 뒤에 놓는다."""
+def order_groups(
+    groups: Sequence[CourseGroup], strategy: str, majors_first: bool = False
+) -> list[CourseGroup]:
+    """필수 그룹(분반 수 적은 순)을 앞에, 나머지를 정렬 기준대로 뒤에 놓는다.
+
+    ``majors_first``면 선택 그룹 중 전공 그룹을 먼저(각각 정렬 기준대로) 놓는다.
+    """
     required = sorted((g for g in groups if g.required), key=lambda g: (len(g.sections), g.code))
     optional = [g for g in groups if not g.required]
     if strategy == ORDER_FEWEST_SECTIONS:
@@ -181,6 +316,9 @@ def order_groups(groups: Sequence[CourseGroup], strategy: str) -> list[CourseGro
         optional.sort(key=lambda g: (-g.max_credits, len(g.sections), g.code))
     elif strategy != ORDER_INPUT:
         raise ValueError(f"알 수 없는 정렬 기준: {strategy}")
+    if majors_first:
+        is_major = [any(c.category is Category.MAJOR for c in g.sections) for g in optional]
+        optional = [g for g, m in zip(optional, is_major) if m] + [g for g, m in zip(optional, is_major) if not m]
     return required + optional
 
 
@@ -213,6 +351,12 @@ def _precheck(groups: Sequence[CourseGroup], options: SolverOptions) -> list[str
         problems.append(f"필수 과목 학점 합({required_min:g})이 최대 학점({options.max_credits:g})을 넘습니다.")
     if options.max_courses is not None and len(required) > options.max_courses:
         problems.append(f"필수 과목 수({len(required)})가 최대 과목 수({options.max_courses})를 넘습니다.")
+    required_online = sum(1 for g in required if all(c.is_online for c in g.sections))
+    if options.max_online_courses is not None and required_online > options.max_online_courses:
+        problems.append(
+            f"필수 과목 중 수업 칸 없는 강좌(원격 등) {required_online}개가 "
+            f"최대 {options.max_online_courses}개를 넘습니다."
+        )
     # 교양 상한·과목 수 상한을 반영한 최대 가능 학점
     general = sum(_category_max(g, Category.GENERAL) for g in groups)
     others = sum(_category_max(g, Category.GENERAL, invert=True) for g in groups)
@@ -266,33 +410,72 @@ def _recursion_limit(depth: int) -> Iterator[None]:
         sys.setrecursionlimit(old)
 
 
+def _within_day_tables(
+    sections: Sequence[tuple],
+) -> tuple[list[list[float]], list[list[float]], list[list[int]]]:
+    """요일 부분집합 D(요일 비트 0~2^N_DAYS-1)별 표 3개.
+
+    Returns:
+        other[i][D]: 그룹 i 이후, 요일이 D 안에만 있는 교양 아닌 분반(원격 포함)의 최대 학점 합.
+        general[i][D]: 같은 조건의 교양 분반 최대 학점 합.
+        next_within[i][D]: i 이후에서 요일이 D 안에만 있는 분반을 가진 첫 그룹(없으면 n).
+    """
+    subsets = 1 << N_DAYS
+    n = len(sections)
+    other = [[0.0] * subsets for _ in range(n + 1)]
+    general = [[0.0] * subsets for _ in range(n + 1)]
+    next_within = [[n] * subsets for _ in range(n + 1)]
+    for i in range(n - 1, -1, -1):
+        best_other = [0.0] * subsets
+        best_general = [0.0] * subsets
+        has_section = [False] * subsets
+        for _, credits, _, is_general, _, feat, _, _ in sections[i]:
+            days = feat & DAY_FIELD
+            target = best_general if is_general else best_other
+            for subset in range(subsets):
+                if not days & ~subset:
+                    has_section[subset] = True
+                    if credits > target[subset]:
+                        target[subset] = credits
+        for subset in range(subsets):
+            other[i][subset] = other[i + 1][subset] + best_other[subset]
+            general[i][subset] = general[i + 1][subset] + best_general[subset]
+            next_within[i][subset] = i if has_section[subset] else next_within[i + 1][subset]
+    return other, general, next_within
+
+
 # ---------------------------------------------------------------------------
 # 탐색
 # ---------------------------------------------------------------------------
 
 
-def solve(
-    groups: Sequence[CourseGroup],
-    options: SolverOptions = SolverOptions(),
-    score_fn: ScoreFn | None = None,
-) -> SolveResult:
-    """조건을 모두 만족하는 조합을 찾아 점수 상위 K개를 돌려준다.
-
-    Args:
-        groups: 필터를 거친 과목 그룹(filters.apply_filters 결과).
-        options: 탐색 조건.
-        score_fn: 조합(강좌 목록) → 점수. 높을수록 좋다. None이면 총학점.
-    """
-    options.validate()
-    start = time.perf_counter()
-    problems = _precheck(groups, options)
-    ordered = order_groups(groups, options.group_order)
+def _search(
+    ordered: Sequence[CourseGroup],
+    options: SolverOptions,
+    scorer: Scorer | None,
+    score_fn: ScoreFn | None,
+    top: _TopK,
+    stats: _Stats,
+    deadline: float | None,
+) -> bool:
+    """정해진 그룹 순서로 한 번 탐색한다. 끝까지 돌면 True, 시간 제한에 걸리면 False."""
     n = len(ordered)
     n_required = sum(1 for g in ordered if g.required)
 
+    def features(course: Course) -> tuple[int, int]:
+        return scorer.section_features(course) if scorer is not None else (0, 0)
+
     sections = [
         tuple(
-            (c.time_mask, c.credits, c.category is Category.MAJOR, c.category is Category.GENERAL, c)
+            (
+                c.time_mask,
+                c.credits,
+                c.category is Category.MAJOR,
+                c.category is Category.GENERAL,
+                c.is_online,
+                *features(c),
+                c,
+            )
             for c in g.sections
         )
         for g in ordered
@@ -301,13 +484,13 @@ def solve(
     suf_major = _suffix_sums([_category_max(g, Category.MAJOR) for g in ordered])
     suf_general = _suffix_sums([_category_max(g, Category.GENERAL) for g in ordered])
     suf_other = _suffix_sums([_category_max(g, Category.GENERAL, invert=True) for g in ordered])
+    suf_total = [a + b for a, b in zip(suf_other, suf_general)]
     suf_max_single = [0.0] * (n + 1)
     suf_min_section = [math.inf] * (n + 1)
     for i in range(n - 1, -1, -1):
         suf_max_single[i] = max(suf_max_single[i + 1], ordered[i].max_credits)
         suf_min_section[i] = min(suf_min_section[i + 1], ordered[i].min_credits)
 
-    suf_total = [a + b for a, b in zip(suf_other, suf_general)]
     min_cr, max_cr = options.min_credits, options.max_credits
     min_major = options.min_major_credits
     need_major = min_major > 0
@@ -315,53 +498,28 @@ def solve(
     max_gen = options.max_general_credits if cap_general else math.inf
     has_max_n = options.max_courses is not None
     max_n = options.max_courses if has_max_n else n + 1
+    max_online = n + 1 if options.max_online_courses is None else options.max_online_courses
     p_upper, p_lower, p_conflict = (
         options.prune_credit_upper,
         options.prune_credit_lower,
         options.prune_conflict,
     )
-    top_k, merge = options.top_k, options.merge_section_variants
-    deadline = None if options.timeout_sec is None else start + options.timeout_sec
+    use_scorer = scorer is not None
+    evaluate = scorer.evaluate if scorer is not None else None
+    upper_bound = scorer.upper_bound if scorer is not None else None
+    p_score = use_scorer and options.prune_score
+    new_day_penalty = scorer.new_day_penalty if scorer is not None else ()
+    within_other, within_general, next_within = _within_day_tables(sections) if p_score else ([], [], [])
     check_mask = config.SOLVER_TIME_CHECK_MASK
+    offer = top.offer
 
     chosen: list[Course] = []
-    heap: list[tuple] = []
-    best: dict[frozenset[str], tuple] = {}  # merge 모드: 과목 구성 → 현재 대표 항목
-    sequence = itertools.count()
-    nodes = 0
-    solutions = 0
+    nodes = solutions = score_pruned = 0
 
-    def offer(score: float) -> None:
-        """조합 하나를 상위 K개 후보로 제시한다."""
-        order = -next(sequence)  # 동점이면 먼저 찾은 조합이 이긴다
-        if not merge:
-            if len(heap) < top_k:
-                heapq.heappush(heap, (score, order, tuple(chosen)))
-            elif (score, order) > heap[0][:2]:
-                heapq.heapreplace(heap, (score, order, tuple(chosen)))
-            return
-        key = frozenset(c.code for c in chosen)
-        current = best.get(key)
-        if current is not None:
-            if score > current[0]:
-                entry = (score, order, key, tuple(chosen))
-                best[key] = entry
-                heapq.heappush(heap, entry)  # 예전 항목은 stale로 남김(lazy deletion)
-            return
-        entry = (score, order, key, tuple(chosen))
-        if len(best) < top_k:
-            best[key] = entry
-            heapq.heappush(heap, entry)
-            return
-        while best.get(heap[0][2]) is not heap[0]:
-            heapq.heappop(heap)
-        if (score, order) > heap[0][:2]:
-            evicted = heapq.heappop(heap)
-            del best[evicted[2]]
-            best[key] = entry
-            heapq.heappush(heap, entry)
-
-    def leaf(cr: float, major: float, general: float, count: int, conflict: bool) -> None:
+    def leaf(
+        mask: int, cr: float, major: float, general: float, count: int, online: int, feat: int,
+        adjacent: int, conflict: bool,
+    ) -> None:
         """모든 그룹을 정한 상태: 제약을 모두 만족하면 해로 기록."""
         nonlocal solutions
         if (
@@ -372,13 +530,20 @@ def solve(
             or major < min_major
             or general > max_gen
             or count > max_n
+            or online > max_online
         ):
             return
         solutions += 1
-        offer(cr if score_fn is None else score_fn(chosen))
+        if use_scorer:
+            offer(evaluate(mask, feat, adjacent), chosen)
+        else:
+            offer(cr if score_fn is None else score_fn(chosen), chosen)
 
-    def dfs(i: int, mask: int, cr: float, major: float, general: float, count: int, conflict: bool) -> None:
-        nonlocal nodes
+    def dfs(
+        i: int, mask: int, cr: float, major: float, general: float, count: int, online: int,
+        feat: int, adjacent: int, conflict: bool,
+    ) -> None:
+        nonlocal nodes, score_pruned
         nodes += 1
         if deadline is not None and not nodes & check_mask and time.perf_counter() > deadline:
             raise _SearchTimeout
@@ -388,58 +553,135 @@ def solve(
                 rest = min(rest, (max_n - count) * suf_max_single[i])
             if cr + rest < min_cr or (need_major and major + suf_major[i] < min_major):
                 return
+        same_days = False  # True면 지금 요일 안의 분반만 더해 볼 가치가 있다
+        threshold = top.threshold
+        if p_score and threshold != -math.inf:
+            bound = upper_bound(mask, feat, adjacent)
+            if bound <= threshold:
+                score_pruned += 1
+                return
+            days = feat & DAY_FIELD
+            if bound - new_day_penalty[days.bit_count()] <= threshold:
+                general_rest = within_general[i][days]
+                if cap_general:
+                    general_rest = min(general_rest, max_gen - general)
+                if cr + within_other[i][days] + general_rest < min_cr:
+                    score_pruned += 1
+                    return
+                same_days = True
         if i == n:
-            leaf(cr, major, general, count, conflict)
+            leaf(mask, cr, major, general, count, online, feat, adjacent, conflict)
             return
         if p_upper and i >= n_required and (count >= max_n or cr + suf_min_section[i] > max_cr):
-            leaf(cr, major, general, count, conflict)  # 남은 선택 그룹은 모두 '선택 안 함'뿐
+            # 남은 선택 그룹은 모두 '선택 안 함'뿐
+            leaf(mask, cr, major, general, count, online, feat, adjacent, conflict)
             return
-        for smask, scr, is_major, is_general, course in sections[i]:
+        if same_days and i >= n_required:
+            jump = next_within[i][feat & DAY_FIELD]
+            if jump > i:  # i..jump-1 그룹은 새 요일을 여는 분반뿐 → 모두 '선택 안 함'
+                dfs(jump, mask, cr, major, general, count, online, feat, adjacent, conflict)
+                return
+        for smask, scr, is_major, is_general, is_online, sfeat, sadjacent, course in sections[i]:
+            if same_days and sfeat & DAY_FIELD & ~feat:
+                continue
             ncr = cr + scr
             ngen = general + scr if is_general else general
-            if p_upper and (ncr > max_cr or ngen > max_gen or count >= max_n):
+            nonline = online + is_online
+            if p_upper and (ncr > max_cr or ngen > max_gen or count >= max_n or nonline > max_online):
                 continue
             hit = smask & mask
             if hit and p_conflict:
                 continue
             chosen.append(course)
-            dfs(i + 1, mask | smask, ncr, major + scr if is_major else major, ngen, count + 1, conflict or hit != 0)
+            dfs(
+                i + 1, mask | smask, ncr, major + scr if is_major else major, ngen, count + 1, nonline,
+                feat | sfeat, adjacent + sadjacent, conflict or hit != 0,
+            )
             chosen.pop()
         if not is_required[i]:
-            dfs(i + 1, mask, cr, major, general, count, conflict)
+            dfs(i + 1, mask, cr, major, general, count, online, feat, adjacent, conflict)
 
+    try:
+        dfs(0, 0, 0.0, 0.0, 0.0, 0, 0, 0, 0, False)
+        return True
+    except _SearchTimeout:
+        return False
+    finally:
+        stats.nodes += nodes
+        stats.solutions += solutions
+        stats.score_pruned += score_pruned
+
+
+def solve(
+    groups: Sequence[CourseGroup],
+    options: SolverOptions = SolverOptions(),
+    score_fn: ScoreFn | None = None,
+    scorer: Scorer | None = None,
+) -> SolveResult:
+    """조건을 모두 만족하는 조합을 찾아 점수 상위 K개를 돌려준다.
+
+    Args:
+        groups: 필터를 거친 과목 그룹(filters.apply_filters 결과).
+        options: 탐색 조건.
+        score_fn: 조합(강좌 목록) → 점수. 높을수록 좋다. scorer가 있으면 무시.
+        scorer: 선호도 점수(scorer.Scorer). 점수 상한 가지치기와 항목별 점수가 켜진다.
+            score_fn과 scorer가 모두 없으면 점수는 총학점.
+    """
+    options.validate()
+    start = time.perf_counter()
+    problems = _precheck(groups, options)
+    top = _TopK(options.top_k, options.merge_section_variants)
+    stats = _Stats()
     timed_out = False
-    if not problems:
-        try:
-            with _recursion_limit(n + RECURSION_MARGIN):
-                dfs(0, 0, 0.0, 0.0, 0.0, 0, False)
-        except _SearchTimeout:
-            timed_out = True
+    phases = 0
 
-    entries = list(best.values()) if merge else heap
-    entries = sorted(entries, key=lambda e: (-e[0], -e[1]))
-    by_code = {g.code: g for g in ordered}
-    combinations = [
-        Combination(
-            tuple(sorted(e[-1], key=lambda c: c.code)),
-            e[0],
-            count_variants(by_code, e[2], options) if merge else 1,
+    if not problems:
+        deadline = None if options.timeout_sec is None else start + options.timeout_sec
+        if options.majors_first is None and options.min_major_credits > 0:
+            if deadline is None:
+                plan = [(True, None)]
+            else:
+                plan = [(True, start + options.timeout_sec * PRIMARY_PHASE_SHARE), (False, deadline)]
+        else:
+            plan = [(bool(options.majors_first), deadline)]
+        with _recursion_limit(len(groups) + RECURSION_MARGIN):
+            for index, (majors_first, phase_deadline) in enumerate(plan):
+                phases += 1
+                if index:
+                    top.enable_dedup()
+                ordered = order_groups(groups, options.group_order, majors_first)
+                if _search(ordered, options, scorer, score_fn, top, stats, phase_deadline):
+                    timed_out = False
+                    break
+                timed_out = True
+
+    by_code = {g.code: g for g in groups}
+    combinations = []
+    for entry in top.entries():
+        courses = tuple(sorted(entry[-1], key=lambda c: c.code))
+        combinations.append(
+            Combination(
+                courses,
+                entry[0],
+                count_variants(by_code, entry[2], options) if options.merge_section_variants else 1,
+                scorer.breakdown(courses) if scorer is not None else None,
+            )
         )
-        for e in entries
-    ]
-    if not problems and solutions == 0 and not timed_out:
+    if not problems and stats.solutions == 0 and not timed_out:
         problems.append("조건을 모두 만족하는 조합이 없습니다.")
-        conflict_note = _required_conflict(ordered)
+        conflict_note = _required_conflict(groups)
         if conflict_note:
             problems.append(conflict_note)
     return SolveResult(
         combinations=combinations,
-        nodes=nodes,
-        solutions=solutions,
+        nodes=stats.nodes,
+        solutions=stats.solutions,
         elapsed_sec=time.perf_counter() - start,
         timed_out=timed_out,
-        group_count=n,
+        group_count=len(groups),
         problems=problems,
+        score_pruned=stats.score_pruned,
+        phases=phases,
     )
 
 
@@ -465,6 +707,9 @@ def violations(courses: Sequence[Course], options: SolverOptions) -> list[str]:
         found.append(f"교양 학점 초과: {general:g}")
     if options.max_courses is not None and len(courses) > options.max_courses:
         found.append(f"과목 수 초과: {len(courses)}")
+    online = sum(1 for c in courses if c.is_online)
+    if options.max_online_courses is not None and online > options.max_online_courses:
+        found.append(f"수업 칸 없는 강좌 수 초과: {online}")
     if not courses:
         found.append("빈 조합")
     return found
@@ -491,7 +736,7 @@ def _codes(text: str | None) -> frozenset[str]:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """명령행 진입점: 엑셀 → 필터 → 탐색 → 상위 조합 출력."""
+    """명령행 진입점: 엑셀 → 필터 → 탐색 → 상위 조합(항목별 점수 포함) 출력."""
     from timetable.filters import FilterOptions, apply_filters
     from timetable.loader import load_course_table
     from timetable.parser import build_courses, format_slots
@@ -505,6 +750,8 @@ def main(argv: list[str] | None = None) -> None:
     cli.add_argument("--min-major", type=float, default=0.0)
     cli.add_argument("--max-general", type=float, default=None)
     cli.add_argument("--max-courses", type=int, default=None)
+    cli.add_argument("--max-online", type=int, default=config.DEFAULT_MAX_ONLINE_COURSES,
+                     help="수업 칸 없는 강좌(원격 등) 최대 수. 음수면 제한 없음")
     cli.add_argument("--free-days", default="", help="공강 요일. 예: 금 또는 월,금")
     cli.add_argument("--avoid", default="", help="기피 교시. 예: 0,1,9")
     cli.add_argument("--require", default="", help="필수 과목코드(쉼표)")
@@ -515,6 +762,13 @@ def main(argv: list[str] | None = None) -> None:
     cli.add_argument("--top", type=int, default=5)
     cli.add_argument("--order", choices=GROUP_ORDERS, default=config.DEFAULT_GROUP_ORDER)
     cli.add_argument("--merge", action="store_true", help="분반만 다른 조합 묶기")
+    for key in config.SCORE_KEYS:
+        cli.add_argument(f"--w-{key}", type=float, default=config.DEFAULT_SCORE_WEIGHTS[key],
+                         help=f"{config.SCORE_LABELS[key]} 가중치")
+    cli.add_argument("--consecutive", choices=(config.CONSECUTIVE_MINIMIZE, config.CONSECUTIVE_MAX_RUN),
+                     default=config.DEFAULT_CONSECUTIVE_MODE)
+    cli.add_argument("--max-run", type=int, default=config.DEFAULT_MAX_CONSECUTIVE,
+                     help="연강 max_run 모드의 허용 연속 교시")
     args = cli.parse_args(argv)
 
     courses = build_courses(load_course_table(args.path).table).courses
@@ -542,22 +796,35 @@ def main(argv: list[str] | None = None) -> None:
         min_major_credits=args.min_major,
         max_general_credits=args.max_general,
         max_courses=args.max_courses,
+        max_online_courses=None if args.max_online < 0 else args.max_online,
         top_k=args.top,
         timeout_sec=args.timeout,
         group_order=args.order,
         merge_section_variants=args.merge,
     )
-    result = solve(filtered.groups, options)
+    scorer = Scorer(
+        ScoreOptions(
+            weights={key: getattr(args, f"w_{key}") for key in config.SCORE_KEYS},
+            consecutive_mode=args.consecutive,
+            max_consecutive=args.max_run,
+        )
+    )
+    result = solve(filtered.groups, options, scorer=scorer)
     status = "시간 제한으로 중단(지금까지 찾은 결과)" if result.timed_out else "완료"
     print(
-        f"[탐색] {status}: 노드 {result.nodes:,}개, 조합 {result.solutions:,}개, "
-        f"{result.elapsed_sec:.2f}초"
+        f"[탐색] {status}: 노드 {result.nodes:,}개, 평가한 조합 {result.solutions:,}개, "
+        f"점수 가지치기 {result.score_pruned:,}회, {result.elapsed_sec:.2f}초"
     )
     for problem in result.problems:
         print(f"  ! {problem}")
     for rank, combo in enumerate(result.combinations, start=1):
         extra = f", 분반 조합 {combo.variant_count}개" if options.merge_section_variants else ""
-        print(f"\n#{rank} 점수 {combo.score:g} / {combo.credits:g}학점(전공 {combo.major_credits:g}){extra}")
+        breakdown = combo.breakdown
+        print(
+            f"\n#{rank} {combo.score:.2f}점({breakdown.percent:.0f}%) / {combo.credits:g}학점"
+            f"(전공 {combo.major_credits:g}){extra}"
+        )
+        print("   " + ", ".join(f"{i.label} {i.raw_text}({i.value:.2f})" for i in breakdown.items))
         for c in combo.courses:
             when = format_slots(c.slots) or c.time_status.value
             print(f"   {c.code}-{c.section} {c.name} ({c.credits:g}, {c.category_raw}) {when}")

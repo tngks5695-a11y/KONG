@@ -3,6 +3,7 @@
     python benchmarks/bench_solver.py                         # mock 데이터만
     python benchmarks/bench_solver.py --real 개설강좌.xlsx     # 실제 파일 시나리오 추가
     python benchmarks/bench_solver.py --timeout 30            # 끝나지 않는 설정의 시간 제한(초)
+    python benchmarks/bench_solver.py --real 개설강좌.xlsx --score   # 선호도 점수 + branch and bound
 
 결과는 README의 성능 표에 옮긴다. 시간은 실행 환경에 따라 달라지고, 노드 수는 같다.
 """
@@ -21,6 +22,7 @@ from timetable.filters import FilterOptions, apply_filters  # noqa: E402
 from timetable.loader import load_course_table  # noqa: E402
 from timetable.models import Course  # noqa: E402
 from timetable.parser import build_courses  # noqa: E402
+from timetable.scorer import Scorer  # noqa: E402
 from timetable.solver import GROUP_ORDERS, SolverOptions, solve  # noqa: E402
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -92,6 +94,44 @@ def row(label: str, result) -> str:
     )
 
 
+SCORE_SCENARIOS = [
+    ("mock200", "mock 200 · 컴공 2학년", "컴퓨터공학과", 2),
+    ("real", "실제 · 컴공 2학년", "컴퓨터공학과", 2),
+    ("real", "실제 · 간호 3학년", "간호학과(주)", 3),
+    ("real", "실제 · 경영(주) 2학년", "경영학과(주)", 2),
+]
+
+
+def score_table(real_path: Path | None, ui_timeout: float, off_timeout: float) -> None:
+    """선호도 점수 탐색: 점수 가지치기(branch and bound) on vs off. 15~18학점, 교양 상한 없음."""
+    scorer = Scorer()
+    cache: dict[str, list[Course]] = {}
+    print(f"\n### 선호도 점수 탐색 (15~18학점, 교양 상한 없음, 원격 최대 2, 상위 50개)\n")
+    print(f"켬: 시간 제한 {ui_timeout:g}초(화면 기본값) / 끔: 시간 제한 {off_timeout:g}초\n")
+    print("| 시나리오 | 전공 최소 | 켬: 시간(초) | 켬: 노드 | 켬: 상태 | 끔: 노드 | 끔: 상태 | 1위·50위 점수 |")
+    print("|---|---:|---:|---:|---|---:|---|---|")
+    for source, label, dept, grade in SCORE_SCENARIOS:
+        if source == "real" and real_path is None:
+            continue
+        if source not in cache:
+            cache[source] = load(source, real_path)
+        groups = apply_filters(
+            cache[source], FilterOptions(departments=frozenset({dept}), grades=frozenset({grade}))
+        ).groups
+        for min_major in (0, 9):
+            base = SolverOptions(min_credits=15, max_credits=18, min_major_credits=min_major)
+            on = solve(groups, replace(base, timeout_sec=ui_timeout), scorer=scorer)
+            off = solve(groups, replace(base, timeout_sec=off_timeout, prune_score=False), scorer=scorer)
+            on_state = "중단(2단계)" if on.timed_out else f"완료({on.phases}단계)"
+            off_state = "중단" if off.timed_out else "완료"
+            scores = f"{on.combinations[0].score:.2f} · {on.combinations[-1].score:.2f}" if on.combinations else "-"
+            print(
+                f"| {label} | {min_major} | {on.elapsed_sec:.2f} | {on.nodes:,} | {on_state} | "
+                f"{off.nodes:,} | {off_state} | {scores} |",
+                flush=True,
+            )
+
+
 def main() -> None:
     """측정 실행."""
     cli = argparse.ArgumentParser(description=__doc__)
@@ -99,7 +139,12 @@ def main() -> None:
     cli.add_argument("--timeout", type=float, default=60.0)
     cli.add_argument("--skip-pruning", action="store_true")
     cli.add_argument("--skip-order", action="store_true")
+    cli.add_argument("--score", action="store_true", help="선호도 점수 탐색 표만 측정")
+    cli.add_argument("--ui-timeout", type=float, default=config.DEFAULT_TIMEOUT_SEC)
     args = cli.parse_args()
+    if args.score:
+        score_table(args.real, args.ui_timeout, args.timeout)
+        return
 
     cache: dict[str, list[Course]] = {}
     for sc in scenarios(args.real is not None):
