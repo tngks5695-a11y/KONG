@@ -270,3 +270,42 @@ def test_candidate_frame_grade_and_lead() -> None:
     assert grade_text(third) == "3,4"
     ordered = sorted([REMOTE, third, DATA2, DATA1], key=table_order)
     assert [c.key for c in ordered] == [third.key, DATA1.key, DATA2.key, REMOTE.key]  # 전공(과목명·분반) → 교양
+
+
+
+# ---------------------------------------------------------------------------
+# Phase 9: 시간·학점 거르기, 색 테마, 휴대폰 화면
+# ---------------------------------------------------------------------------
+
+
+def test_course_filter_time_window_and_credits() -> None:
+    from timetable.views import CourseFilter
+
+    monday = make_course("A1", name="월요일", slots=block(MON, 1, 3))
+    late = make_course("A2", name="화요일 늦게", slots=block(TUE, 7, 9), credits=2)
+    split = make_course("A3", name="월화", slots=block(MON, 5, 5) | block(TUE, 5, 5))
+    online = make_course("G1", name="원격", category=Category.GENERAL)
+    courses = [monday, late, split, online]
+
+    def names(keep) -> list[str]:
+        return [c.name for c in courses if keep(c)]
+
+    assert names(CourseFilter(days=frozenset({MON}))) == ["월요일", "원격"]  # 수업이 모두 그 요일 안에
+    assert names(CourseFilter(periods=(5, 9))) == ["화요일 늦게", "월화", "원격"]
+    assert names(CourseFilter(days=frozenset({TUE}), periods=(6, 9), include_online=False)) == ["화요일 늦게"]
+    assert names(CourseFilter(credits=frozenset({2.0}))) == ["화요일 늦게"]
+    assert CourseFilter(periods=(1, 2)).time_limited and not CourseFilter(query="x").time_limited
+
+
+def test_palette_and_narrow_screen_css() -> None:
+    from timetable.views import canvas_layout, courses_timetable_html, printable_html
+
+    palette = ("ABCDEF",)
+    markup = courses_timetable_html([DATA1, OS], palette=palette)
+    assert markup.count("background:#ABCDEF") == 2  # 색이 하나뿐이면 돌아가며 같은 색
+    assert "@media (max-width:" in markup and "tt-short" in markup and "overflow-wrap:anywhere" in markup
+    assert canvas_layout([DATA1], "제목", palette=palette)["blocks"][0]["color"] == "#ABCDEF"
+    assert "#ABCDEF" in printable_html("제목", [DATA1], palette=palette)
+    assert f"#{config.COURSE_COLORS[0]}" in courses_timetable_html([DATA1])  # 주지 않으면 기본 색
+    themes = config.COLOR_THEMES
+    assert config.DEFAULT_COLOR_THEME in themes and all(len(c) == 6 for colors in themes.values() for c in colors)

@@ -11,6 +11,7 @@ from tests.course_factory import FRI, MON, SAT, THU, TUE, WED, block, make_cours
 from timetable import config
 from timetable.filters import (
     REASON_AVOID_PERIOD,
+    REASON_BLOCKED,
     REASON_CAMPUS,
     REASON_COMPLETED,
     REASON_DEPT,
@@ -128,6 +129,18 @@ def test_blocked_mask_bits() -> None:
     mask = blocked_mask({MON}, {9})
     assert mask >> slot_bit(MON, config.MIN_PERIOD) & 1 and mask >> slot_bit(MON, config.MAX_PERIOD) & 1
     assert mask >> slot_bit(TUE, 9) & 1 and not mask >> slot_bit(TUE, 8) & 1
+
+
+def test_blocked_slots_only_that_day() -> None:
+    """Phase 9: 요일별로 비울 시간(알바·동아리). 그 요일 그 교시에 걸리는 강좌만 빠지고 다른 요일은 남는다."""
+    options = FilterOptions(departments=frozenset({CSE}), grades=frozenset({2}),
+                            blocked_slots=frozenset({(MON, 2), (MON, 3)}))
+    result = apply_filters(COURSES, options)
+    removed = {f"{r.course.code}-{r.course.section}": r for r in result.removed}
+    assert removed["M2-01"].reason == REASON_BLOCKED and removed["M2-01"].detail == "월2,월3"
+    assert ("M2", "02") in kept_keys(result)  # 화1-3은 그대로
+    mask = blocked_mask((), (), slots={(TUE, 4), (WED, 99)})  # 교시 범위 밖 칸은 무시
+    assert mask == 1 << slot_bit(TUE, 4)
 
 
 def test_excluded_and_completed_codes() -> None:

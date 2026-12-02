@@ -157,6 +157,17 @@ class UserDataStore:
         settings["requirement"] = clean_text(key, config.TEXT_FIELD_MAX * 2)
         _write_json(self.root / config.SETTINGS_FILE, settings)
 
+    def theme(self) -> str:
+        """시간표 색 테마 이름(저장한 것이 없거나 모르는 이름이면 기본)."""
+        value = self._settings().get("theme")
+        return value if value in config.COLOR_THEMES else config.DEFAULT_COLOR_THEME
+
+    def set_theme(self, name: str) -> None:
+        """시간표 색 테마를 저장한다(모르는 이름은 기본으로)."""
+        settings = self._settings()
+        settings["theme"] = name if name in config.COLOR_THEMES else config.DEFAULT_COLOR_THEME
+        _write_json(self.root / config.SETTINGS_FILE, settings)
+
     def my_info(self) -> MyInfo:
         """내 정보(입학년도·학과·학년). 저장한 것이 없으면 빈 값."""
         return info_from_dict(self._settings().get("me"))

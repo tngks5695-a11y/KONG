@@ -100,3 +100,14 @@ def test_labels_and_formula_safe_text() -> None:
     assert sheet["B4"].value.startswith('=HYPERLINK') and sheet["B4"].data_type == "s"  # 수식이 아니라 글자
     assert wb["요약"]["A1"].data_type == "s"
     assert _sheet_names(["a", "a", "요약", "x" * 40, "[]:*?/\\"]) == ["a", "a (2)", "요약 (2)", "x" * 31, "시간표"]
+
+
+def test_palette_colors_cells() -> None:
+    """Phase 9: 색 테마(팔레트)를 주면 격자와 과목 목록 칸을 그 색으로 칠한다."""
+    palette = ("ABCDEF", "123456")
+    assert course_colors([DATA, SPLIT, REMOTE], palette) == {DATA.key: "ABCDEF", SPLIT.key: "123456"}
+    data = export_combinations([Combination((DATA, SPLIT), 6.0)], palette=palette)
+    sheet = load_workbook(io.BytesIO(data))["1위"]
+    fills = {c.fill.fgColor.rgb[-6:] for row in sheet.iter_rows() for c in row if c.fill and c.fill.fill_type == "solid"}
+    assert {"ABCDEF", "123456"} <= fills
+    assert config.COURSE_COLORS[0] not in fills

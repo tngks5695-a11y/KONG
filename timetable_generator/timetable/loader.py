@@ -410,9 +410,9 @@ def choose_sheet(
     if best is None or best[2] < config.HEADER_MIN_MATCHES:
         found = best[2] if best else 0
         raise MappingError(
-            f"헤더 행을 찾지 못했습니다(위 {config.HEADER_SCAN_ROWS}행에서 동의어 일치 "
-            f"최대 {found}개 < 기준 {config.HEADER_MIN_MATCHES}개). "
-            "config.COLUMN_SYNONYMS에 실제 헤더명을 추가하세요."
+            f"헤더 행을 찾지 못했습니다(위 {config.HEADER_SCAN_ROWS}행에서 과목코드·과목명·강의시간 같은 머리글을 "
+            f"{config.HEADER_MIN_MATCHES}개 이상 찾아야 하는데 {found}개). 개설강좌 목록 파일인지 확인하세요"
+            "(머리글 이름이 많이 다르면 config.COLUMN_SYNONYMS에 추가할 수 있습니다)."
         )
     return best
 
@@ -717,7 +717,7 @@ def _missing_required_error(mapping: ColumnMapping) -> MappingError:
     labels = ", ".join(f"{config.FIELD_LABELS[f]}({f})" for f in mapping.missing_required)
     return MappingError(
         f"필수 필드를 찾지 못했습니다: {labels}. 헤더: {mapping.columns}. "
-        "컬럼 매핑에서 직접 지정하거나 config.COLUMN_SYNONYMS에 동의어를 추가하세요."
+        "아래 칸에서 어느 열인지 직접 고르세요(자주 쓰는 이름이면 config.COLUMN_SYNONYMS에 추가할 수 있습니다)."
     )
 
 

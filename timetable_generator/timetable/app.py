@@ -63,6 +63,7 @@ from timetable.filters import FilterOptions, apply_filters  # noqa: E402
 from timetable.importers import SUPPORTED_EXTENSIONS, hwp_reader_available  # noqa: E402
 from timetable.loader import auto_map_columns  # noqa: E402
 from timetable.models import Course  # noqa: E402
+from timetable.parser import TimeParseError, format_slots, parse_time  # noqa: E402
 from timetable.mytable import course_to_dict  # noqa: E402
 from timetable.profile import (  # noqa: E402
     MyInfo,
@@ -81,6 +82,7 @@ from timetable.views import (  # noqa: E402
     combination_courses_frame,
     combination_matches,
     course_options,
+    courses_timetable_html,
     credit_warnings,
     department_options,
     period_label,
@@ -299,7 +301,7 @@ def condition_defaults() -> dict:
         "max_online": config.DEFAULT_MAX_ONLINE_COURSES, "max_general": 0.0, "max_courses": 0,
         "cons_mode": config.DEFAULT_CONSECUTIVE_MODE, "max_run": config.DEFAULT_MAX_CONSECUTIVE,
         "lunch": list(config.LUNCH_PERIODS), "early": list(config.EARLY_PERIODS), "top_k": config.DEFAULT_TOP_K,
-        "timeout": int(config.DEFAULT_TIMEOUT_SEC), "merge": "layout", "result_query": "",
+        "timeout": int(config.DEFAULT_TIMEOUT_SEC), "merge": "layout", "result_query": "", "blocked_text": "",
     }
     defaults.update({f"w_{key}": float(config.DEFAULT_SCORE_WEIGHTS[key]) for key in config.SCORE_KEYS})
     return defaults
@@ -313,7 +315,7 @@ TABLE_KEY_PREFIXES = tuple(f"{table}{part}" for table in ("add", "cat") for part
     "add_max_", "swap_same_",
 )
 #: 메뉴를 옮겨도 남겨 둘 그 밖의 위젯 키(기본값이 저장된 내 정보에서 오는 것).
-OTHER_KEPT_KEYS = ("admission_year",)
+OTHER_KEPT_KEYS = ("admission_year", "theme")
 
 
 def keep_widget_state() -> None:
@@ -421,8 +423,10 @@ def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore
         "공강 요일", WEEKDAYS, format_func=lambda d: config.DAYS[d], key="free_days", **search_kwargs(placeholder="없음"),
     )
     values["avoid"] = st.sidebar.multiselect(
-        "피하고 싶은 교시", ALL_PERIODS, format_func=period_label, key="avoid", **search_kwargs(placeholder="없음"),
+        "피하고 싶은 교시 (모든 요일)", ALL_PERIODS, format_func=period_label, key="avoid",
+        **search_kwargs(placeholder="없음"),
     )
+    values["blocked"] = blocked_time_input()
 
     options = course_options(courses, values["departments"])
     pick = search_kwargs(placeholder="과목명·코드·교수 입력")
@@ -480,14 +484,14 @@ def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore
         else:
             values["areas"] = []
 
-    st.sidebar.header("3. 선호도")
     weights = {}
-    for key in config.SCORE_KEYS:
-        weights[key] = st.sidebar.slider(
-            f"{config.SCORE_LABELS[key]} 가중치", 0.0, WEIGHT_MAX, step=WEIGHT_STEP, key=f"w_{key}",
-        )
-    values["weights"] = weights
-    with st.sidebar.expander("점수 세부 설정"):
+    with st.sidebar.expander("3. 선호도 (좋은 시간표 점수)"):
+        st.caption("가중치가 클수록 그 항목을 더 중요하게 봅니다. 0이면 보지 않습니다.")
+        for key in config.SCORE_KEYS:
+            weights[key] = st.slider(
+                f"{config.SCORE_LABELS[key]} 가중치", 0.0, WEIGHT_MAX, step=WEIGHT_STEP, key=f"w_{key}",
+            )
+        st.markdown("**점수 세부 설정**")
         values["consecutive_mode"] = st.radio(
             "연강", list(CONSECUTIVE_MODES), format_func=CONSECUTIVE_MODES.get, key="cons_mode"
         )
@@ -499,12 +503,33 @@ def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore
         values["early"] = st.multiselect(
             "이른 수업 교시", ALL_PERIODS, format_func=period_label, key="early", **search_kwargs(placeholder="없음"),
         )
+    values["weights"] = weights
 
-    st.sidebar.header("4. 결과")
-    values["top_k"] = st.sidebar.number_input("결과 개수", 1, MAX_TOP_K, key="top_k")
-    values["timeout"] = st.sidebar.number_input("탐색 시간 제한(초)", 1, MAX_TIMEOUT, key="timeout")
-    values["merge"] = st.sidebar.radio("결과 묶기", list(MERGE_MODES), format_func=MERGE_MODES.get, key="merge")
+    with st.sidebar.expander("4. 결과 설정 (개수·시간 제한·묶기)"):
+        values["top_k"] = st.number_input("결과 개수", 1, MAX_TOP_K, key="top_k")
+        values["timeout"] = st.number_input("탐색 시간 제한(초)", 1, MAX_TIMEOUT, key="timeout")
+        values["merge"] = st.radio("결과 묶기", list(MERGE_MODES), format_func=MERGE_MODES.get, key="merge")
     return values
+
+
+def blocked_time_input() -> list[tuple[int, int]]:
+    """요일별로 비울 시간(알바·동아리 등). '화5-7 목1-2'처럼 적으면 강의시간 파서로 읽는다. 반환: (요일, 교시) 목록."""
+    text = st.sidebar.text_input(
+        "요일별로 비울 시간 (예: 화5-7 목1-2)", key="blocked_text", max_chars=config.TEXT_FIELD_MAX,
+        help="알바·동아리처럼 특정 요일의 일부 시간만 막을 때 씁니다. 그 시간에 걸리는 강좌는 후보에서 뺍니다.",
+    )
+    if not text.strip():
+        return []
+    try:
+        parsed = parse_time(text)
+    except TimeParseError as error:
+        st.sidebar.warning(f"비울 시간을 읽지 못했습니다: {error}")
+        return []
+    if not parsed.slots:
+        st.sidebar.warning("비울 시간에서 요일·교시를 찾지 못했습니다. 예: 화5-7 목1-2")
+        return []
+    st.sidebar.caption(f"비움: {format_slots(parsed.slots)}")
+    return sorted(parsed.slots)
 
 
 def build_options(
@@ -522,6 +547,7 @@ def build_options(
         include_no_time=values["include_no_time"],
         free_days=frozenset(values["free_days"]),
         avoid_periods=frozenset(values["avoid"]),
+        blocked_slots=frozenset((int(d), int(p)) for d, p in values.get("blocked", [])),
         excluded_codes=frozenset(values["excluded"]),
         completed_codes=frozenset(values["completed"]),
         required_codes=frozenset(values["required"]),
@@ -562,24 +588,27 @@ def values_key(values: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-def results_tab(data: CatalogData, search: dict, root: str) -> None:
-    """요약, 결과 목록, 시간표, 편집·저장, 내보내기."""
+def results_tab(data: CatalogData, search: dict, root: str, palette: tuple[str, ...] | None = None) -> None:
+    """요약, 결과 미리보기, 결과 목록, 시간표, 편집·저장, 내보내기."""
     result, filtered = search["result"], search["filtered"]
-    cols = st.columns(4)
-    cols[0].metric("평가한 조합", f"{result.solutions:,}")
-    cols[1].metric("탐색 시간", f"{result.elapsed_sec:.2f}초")
-    cols[2].metric("탐색 노드", f"{result.nodes:,}")
-    cols[3].metric("상태", "시간 제한 도달" if result.timed_out else "완료")
+    status = "시간 제한 도달" if result.timed_out else "완료"
+    st.caption(f"결과 {len(result.combinations)}개 · {status} · 탐색 {result.elapsed_sec:.1f}초 · "
+               f"후보 과목 {len(filtered.groups)}개(분반 {filtered.section_count}개)")
     if result.timed_out:
         st.caption(
             "탐색 시간 제한에 걸려 그때까지 찾은 결과를 보여 줍니다. 끝까지 찾으려면 왼쪽 "
-            "'4. 결과 → 탐색 시간 제한(초)'을 늘리세요."
+            "'4. 결과 설정 → 탐색 시간 제한(초)'을 늘리세요."
         )
-    if not result.exhaustive:
-        st.caption("점수 상한 가지치기로 결과에 들 수 없는 조합은 평가하지 않아, '평가한 조합'은 전체 가능한 조합 수가 아닙니다.")
     for problem in filtered.problems + result.problems:
         st.warning(problem)
-    with st.expander(f"후보: 과목 {len(filtered.groups)}개 · 분반 {filtered.section_count}개 (필터 결과)"):
+    with st.expander("탐색 정보 · 후보 과목 (평가한 조합, 제외 사유)"):
+        cols = st.columns(4)
+        cols[0].metric("평가한 조합", f"{result.solutions:,}")
+        cols[1].metric("탐색 시간", f"{result.elapsed_sec:.2f}초")
+        cols[2].metric("탐색 노드", f"{result.nodes:,}")
+        cols[3].metric("상태", status)
+        if not result.exhaustive:
+            st.caption("점수 상한 가지치기로 결과에 들 수 없는 조합은 평가하지 않아, '평가한 조합'은 전체 가능한 조합 수가 아닙니다.")
         st.write({"제외 사유별 분반 수": dict(filtered.removed_counts())})
         st.dataframe(filtered.group_table(), hide_index=True)
     combos = result.combinations
@@ -594,19 +623,23 @@ def results_tab(data: CatalogData, search: dict, root: str) -> None:
     ranks = [r for r in range(1, len(combos) + 1) if combination_matches(combos[r - 1], query)]
     if not ranks:
         st.info(f"'{md(query)}'이(가) 들어간 시간표가 결과 {len(combos)}개 중에 없습니다. 찾을 말을 바꾸거나 지워 주세요.")
-        export_section(data, combos)
+        export_section(data, combos, palette=palette)
         return
     if query.strip():
         st.caption(f"결과 {len(combos)}개 중 {len(ranks)}개")
-    st.dataframe(results_frame([combos[r - 1] for r in ranks], ranks), hide_index=True)
+    if st.session_state.get(RANK_KEY) not in ranks:
+        st.session_state[RANK_KEY] = ranks[0]
+    preview_section(combos, ranks, palette)
+    with st.expander("결과 목록 표 (점수·학점·등교일·과목)"):
+        st.dataframe(results_frame([combos[r - 1] for r in ranks], ranks), hide_index=True)
     rank = st.selectbox(
-        "자세히 볼 시간표", ranks,
+        "자세히 볼 시간표", ranks, key=RANK_KEY,
         format_func=lambda r: f"{r}위 · {combos[r - 1].score:.2f}점 · {combos[r - 1].credits:g}학점",
     )
     combo = combos[rank - 1]
     left, right = st.columns([3, 2])
     with left:
-        st.html(timetable_html(combo))
+        st.html(timetable_html(combo, palette=palette))
     with right:
         if combo.breakdown:
             st.markdown(f"**항목별 점수** · {combo.score:.2f}점 ({combo.breakdown.percent:.0f}%)")
@@ -629,10 +662,42 @@ def results_tab(data: CatalogData, search: dict, root: str) -> None:
         "내 시간표로 저장", on_click=save_new_timetable, args=(root, sid, snapshots, f"결과 {rank}위"),
         key=f"save_result_{rank}",
     )
-    export_section(data, combos, ranks)
+    export_section(data, combos, ranks, palette)
 
 
-def export_section(data: CatalogData, combos: list, ranks: list[int] | None = None) -> None:
+RANK_KEY = "result_rank"
+
+
+def show_rank(rank: int) -> None:
+    """(버튼 콜백) 미리보기에서 고른 결과를 '자세히 볼 시간표'로."""
+    st.session_state[RANK_KEY] = rank
+
+
+def _days_text(combo) -> str:
+    days = sorted({d for c in combo.courses for d, _ in c.slots})
+    free = [config.DAYS[d] for d in WEEKDAYS[: config.GRID_BASE_DAYS] if d not in days]
+    return f"등교 {len(days)}일" + (f" · 공강 {''.join(free)}" if free else "")
+
+
+def preview_section(combos: list, ranks: list[int], palette: tuple[str, ...] | None) -> None:
+    """상위 결과를 작은 시간표 그림으로 나란히(한눈에 비교). 누르면 아래 '자세히'로 간다."""
+    shown = ranks[: config.RESULT_PREVIEW_COUNT]
+    st.markdown(f"**그림으로 한눈에 보기** (위에서 {len(shown)}개)")
+    cols = st.columns(config.RESULT_PREVIEW_COLUMNS)
+    for index, rank in enumerate(shown):
+        combo = combos[rank - 1]
+        with cols[index % config.RESULT_PREVIEW_COLUMNS]:
+            with st.container(border=True):
+                st.markdown(f"**{rank}위** · {combo.score:.2f}점 · {combo.credits:g}학점  \n{_days_text(combo)}")
+                st.html(courses_timetable_html(combo.courses, compact=True, palette=palette))
+                current = st.session_state.get(RANK_KEY) == rank
+                st.button("보고 있음" if current else "자세히 보기", key=f"preview_{rank}", disabled=current,
+                          on_click=show_rank, args=(rank,))
+
+
+def export_section(
+    data: CatalogData, combos: list, ranks: list[int] | None = None, palette: tuple[str, ...] | None = None
+) -> None:
     """결과를 엑셀로 내보내기(처음 값: 보이는 결과의 앞 EXPORT_DEFAULT_COUNT개)."""
     st.subheader("엑셀로 내보내기")
     shown = ranks or list(range(1, len(combos) + 1))
@@ -644,7 +709,7 @@ def export_section(data: CatalogData, combos: list, ranks: list[int] | None = No
     if picked:
         picked = sorted(picked)
         data_bytes = export_combinations(
-            [combos[r - 1] for r in picked], ranks=picked, title=f"{data.semester.label} 시간표"
+            [combos[r - 1] for r in picked], ranks=picked, title=f"{data.semester.label} 시간표", palette=palette,
         )
         st.download_button(
             f"엑셀 받기 ({len(picked)}개 시간표)", data_bytes, file_name=f"시간표_{data.semester.id}.xlsx",
@@ -675,6 +740,25 @@ def links_section(userdata: UserDataStore) -> None:
                 st.rerun()
 
 
+def save_theme(userdata: UserDataStore) -> None:
+    """(콜백) 고른 시간표 색 테마를 저장한다."""
+    userdata.set_theme(st.session_state.get(THEME_KEY, config.DEFAULT_COLOR_THEME))
+
+
+THEME_KEY = "theme"
+
+
+def theme_section(userdata: UserDataStore) -> tuple[str, ...]:
+    """시간표 색 테마 고르기(저장). 반환: 과목 색 차례."""
+    if THEME_KEY not in st.session_state:
+        st.session_state[THEME_KEY] = userdata.theme()
+    with st.sidebar.expander("시간표 색"):
+        name = st.radio("색 테마", list(config.COLOR_THEMES), key=THEME_KEY, horizontal=True,
+                        on_change=save_theme, args=(userdata,),
+                        help="화면·이미지(PNG)·인쇄·엑셀 시간표에 같이 씁니다. 흑백은 흑백 인쇄용입니다.")
+    return tuple(config.COLOR_THEMES.get(name, config.COURSE_COLORS))
+
+
 def generator_page(ctx: AppContext, root: str) -> None:
     """조건을 고르고 시간표를 자동으로 만든다."""
     if ctx.data is None:
@@ -684,7 +768,9 @@ def generator_page(ctx: AppContext, root: str) -> None:
     courses = list(ctx.courses)
     semester = ctx.semester
     values = conditions_section(data, courses, ctx.userdata)
-    if st.sidebar.button("시간표 만들기", type="primary"):
+    run_side = st.sidebar.button("시간표 만들기", type="primary")
+    run_main = start_guide(values)
+    if run_side or run_main:
         try:
             custom = frozenset(c.code for c in ctx.planner.custom_courses)
             filter_options, solver_options, score_options = build_options(values, custom)
@@ -704,14 +790,35 @@ def generator_page(ctx: AppContext, root: str) -> None:
     if search and (search["semester"] != semester.id or search["signature"] != semester_signature(semester)):
         search = None
     if not search:
-        st.info("왼쪽에서 학과·학년·학점 등 조건을 고르고 **시간표 만들기**를 누르세요. 결과에서 마음에 드는 시간표를 "
-                "골라 **편집하기**를 누르면 과목을 더하거나 바꿀 수 있습니다.")
+        st.info("조건을 고른 뒤 **시간표 만들기**를 누르세요. 결과에서 마음에 드는 시간표를 골라 **편집하기**를 누르면 "
+                "과목을 더하거나 바꿀 수 있습니다.")
     catalog_section(ctx, expanded=not search)
     if not search:
         return
     if search["values"] != values_key(values):
         st.caption("조건이 바뀌었습니다. 아래 결과는 이전 조건입니다. **시간표 만들기**를 다시 누르세요.")
-    results_tab(data, search, root)
+    results_tab(data, search, root, ctx.palette)
+
+
+def start_guide(values: dict) -> bool:
+    """만드는 순서와 지금 조건 요약, 본문 '시간표 만들기' 버튼(휴대폰에서는 사이드바가 접혀 있어서). 반환: 눌렀는지."""
+    departments = values["departments"]
+    if departments:
+        dept_text = ", ".join(departments[:2]) + (f" 외 {len(departments) - 2}개" if len(departments) > 2 else "")
+    else:
+        dept_text = "모든 학과(왼쪽에서 고르세요)"
+    grade_text = ", ".join(str(g) for g in values["grades"]) + "학년" if values["grades"] else "모든 학년"
+    low, high = values["credits"]
+    must = f"{len(values['required'])}과목" if values["required"] else "없음"
+    free = "".join(config.DAYS[d] for d in values["free_days"]) or "없음"
+    blocked = format_slots(set(values.get("blocked", []))) or "없음"
+    with st.container(border=True):
+        st.markdown(
+            f"**① 학과·학년** {md(dept_text)} · {grade_text}  \n"
+            f"**② 꼭 넣을 과목** {must} (아래 개설강좌 표에서 체크하거나 왼쪽 '과목 지정'에서)  \n"
+            f"**③ 학점·시간** {low:g}~{high:g}학점 · 공강 요일 {free} · 비울 시간 {md(blocked)}"
+        )
+        return st.button("시간표 만들기", type="primary", key="run_main")
 
 
 def main() -> None:
@@ -727,16 +834,17 @@ def main() -> None:
     userdata = UserDataStore(Path(root))
     page = st.sidebar.radio("메뉴", PAGES, key=MENU_KEY)
     links_section(userdata)
+    palette = theme_section(userdata)
     semester_id = semester_section(store, root)
 
     st.title("수강신청 시간표 자동 생성기")
-    ctx = AppContext(store, userdata)
+    ctx = AppContext(store, userdata, palette=palette)
     if semester_id:
         semester = store.get(semester_id)
         data = get_catalog(root, semester_id, semester_signature(semester))
         planner = userdata.planner(semester_id)
         courses = tuple(data.courses) + tuple(planner.custom_courses)
-        ctx = AppContext(store, userdata, semester, data, planner, courses, {c.key: c for c in courses})
+        ctx = AppContext(store, userdata, semester, data, planner, courses, {c.key: c for c in courses}, palette)
         custom = f" · 직접 추가 {len(planner.custom_courses)}개" if planner.custom_courses else ""
         st.caption(
             f"{semester.label} · 강좌 {len(data.courses):,}개{custom} · 강의시간 해석 실패 {len(data.failures)}개 · "

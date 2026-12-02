@@ -112,6 +112,7 @@ class AppContext:
     planner: Planner | None = None
     courses: tuple[Course, ...] = ()  # 학기 강좌 + 직접 추가한 강좌
     catalog: dict[tuple[str, str], Course] | None = None
+    palette: tuple[str, ...] = config.COURSE_COLORS  # 시간표 색 테마
 
     @property
     def sid(self) -> str:
@@ -261,7 +262,7 @@ def editor_page(ctx: AppContext) -> None:
 
     show_free = st.toggle("공강(빈 시간) 표시", value=False, key=f"show_free_{sid}")
     blocks = free_blocks(courses) if show_free else []
-    st.html(courses_timetable_html(courses, highlight=[s for b in blocks for s in b.slots]))
+    st.html(courses_timetable_html(courses, highlight=[s for b in blocks for s in b.slots], palette=ctx.palette))
     if show_free:
         for line in free_summary(blocks) or ["월~금 1~9교시에 빈 시간이 없습니다."]:
             st.caption(md(line))  # '6~9교시(14:00~17:50)'의 ~가 취소선이 되지 않게
@@ -583,18 +584,20 @@ def _output_section(ctx: AppContext, draft: dict, courses: list[Course]) -> None
     st.subheader("저장·출력·공유")
     title = f"{ctx.semester.label} · {draft['name']}"
     stem = file_stem(f"{ctx.semester.id}_{draft['name']}")
-    layout = canvas_layout(courses, title)
+    layout = canvas_layout(courses, title, palette=ctx.palette)
     embed_html(timetable_canvas_html(layout, f"{stem}.png"), canvas_height(layout))
     scorer = Scorer()
     ordered = tuple(sorted(courses, key=lambda c: c.code))
     combo = Combination(ordered, scorer(ordered), breakdown=scorer.breakdown(ordered))
     cols = st.columns(3)
     cols[0].download_button(
-        "엑셀 (.xlsx)", export_combinations([combo], labels=[draft["name"]], title=title), file_name=f"{stem}.xlsx",
+        "엑셀 (.xlsx)", export_combinations([combo], labels=[draft["name"]], title=title, palette=ctx.palette),
+        file_name=f"{stem}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"xlsx_{sid}",
     )
     cols[1].download_button(
-        "인쇄용 페이지 (.html)", printable_html(title, courses, subtitle=ctx.semester.label).encode("utf-8"),
+        "인쇄용 페이지 (.html)",
+        printable_html(title, courses, subtitle=ctx.semester.label, palette=ctx.palette).encode("utf-8"),
         file_name=f"{stem}.html", mime="text/html", key=f"html_{sid}",
     )
     cols[2].download_button(
@@ -755,12 +758,12 @@ def compare_page(ctx: AppContext) -> None:
             for col, (label, courses) in zip(cols, entries[start:start + 2]):
                 with col:
                     st.markdown(f"**{md(label)}** · {sum(c.credits for c in courses):g}학점")
-                    st.html(courses_timetable_html(courses, compact=True))
+                    st.html(courses_timetable_html(courses, compact=True, palette=ctx.palette))
     with free_tab:
-        _free_time_view(entries)
+        _free_time_view(entries, ctx.palette)
 
 
-def _free_time_view(entries: list[tuple[str, list[Course]]]) -> None:
+def _free_time_view(entries: list[tuple[str, list[Course]]], palette: tuple[str, ...] | None = None) -> None:
     a, b = st.columns(2)
     saturday = a.checkbox("토요일 포함", value=False, key="free_sat")
     first, last = b.slider("교시 범위", config.MIN_PERIOD, config.CUSTOM_GRID_LAST_PERIOD,
@@ -771,7 +774,8 @@ def _free_time_view(entries: list[tuple[str, list[Course]]]) -> None:
         label, courses = entries[0]
         blocks = free_blocks(courses, days, first, last)
         st.markdown(f"**{md(label)}의 빈 시간**")
-        st.html(courses_timetable_html(courses, highlight=[s for x in blocks for s in x.slots], days=days, periods=periods))
+        st.html(courses_timetable_html(courses, highlight=[s for x in blocks for s in x.slots], days=days, periods=periods,
+                                       palette=palette))
     else:
         blocks = common_free_blocks([courses for _, courses in entries], days, first, last)
         st.markdown(f"**모두 비는 시간** ({md(', '.join(label for label, _ in entries))})")

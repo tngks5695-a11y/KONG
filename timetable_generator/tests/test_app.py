@@ -418,3 +418,63 @@ def test_catalog_table_follows_sidebar(home: Path) -> None:
     assert app.multiselect(key=f"cat_grades_{sid}").value == [2]
     table = next(d for d in app.dataframe if "지정" in d.value.columns).value
     assert "학년" in table.columns and len(table) == 4
+
+
+# ---------------------------------------------------------------------------
+# Phase 9: 비울 시간, 본문 버튼, 결과 미리보기, 색 테마, 시간·학점 거르기
+# ---------------------------------------------------------------------------
+
+
+def test_blocked_time_and_main_button(home: Path) -> None:
+    from timetable.filters import REASON_BLOCKED
+
+    sid = semester_with_first(home)
+    app = run_app()
+    app.sidebar.multiselect(key=f"dept_{sid}").set_value(["컴퓨터공학과"]).run()
+    app.sidebar.slider(key="credits").set_value((3.0, 9.0)).run()
+    app.sidebar.text_input(key="blocked_text").set_value("월1-3 아무말").run()
+    assert any("비울 시간을 읽지 못했습니다" in w.value for w in app.sidebar.warning)
+    app.sidebar.text_input(key="blocked_text").set_value("월1-3").run()
+    assert any(c.value == "비움: 월1-3" for c in app.sidebar.caption)
+    assert any("비울 시간 월1-3" in m.value.replace("\\", "") for m in app.markdown)  # 본문 단계 안내에 요약
+    app.button(key="run_main").click().run()  # 사이드바가 접힌 휴대폰에서도 누를 수 있는 본문 버튼
+    assert not app.exception
+    filtered = app.session_state["search"]["filtered"]
+    assert filtered.removed_counts()[REASON_BLOCKED] == 1  # 자료구조 01반(월1-3)만 빠짐
+    assert all(c.key != ("A100", "01") for g in filtered.groups for c in g.sections)
+
+
+def test_preview_cards_pick_rank(home: Path) -> None:
+    app = run_app()
+    start_demo_search(app)
+    cards = [b for b in app.button if b.label in ("자세히 보기", "보고 있음")]
+    assert 1 < len(cards) <= 6 and any(b.label == "보고 있음" and b.disabled for b in cards)
+    app.button(key="preview_2").click().run()  # 카드는 세 줄로 놓여 화면 순서와 목록 순서가 다르다
+    assert not app.exception
+    assert app.session_state["result_rank"] == 2
+    assert by_label(app.selectbox, "자세히 볼 시간표").value == 2
+    assert any("결과" in c.value and "탐색" in c.value for c in app.caption)  # 한 줄 요약
+
+
+def test_theme_is_saved(home: Path) -> None:
+    import json
+
+    app = run_app()
+    app.sidebar.radio(key="theme").set_value("파스텔").run()
+    assert not app.exception
+    assert json.loads((home / "settings.json").read_text(encoding="utf-8"))["theme"] == "파스텔"
+    assert run_app().sidebar.radio(key="theme").value == "파스텔"
+
+
+def test_table_time_filters(home: Path) -> None:
+    sid = semester_with_first(home)
+    app = run_app()
+    app.multiselect(key=f"cat_days_{sid}").set_value([1]).run()  # 화요일만
+    assert not app.exception
+    table = next(d for d in app.dataframe if "지정" in d.value.columns).value
+    assert list(table["강의시간"]) == ["화1-3"]
+    app.multiselect(key=f"cat_days_{sid}").set_value([]).run()
+    app.slider(key=f"cat_periods_{sid}").set_value((1, 3)).run()
+    app.checkbox(key=f"cat_online_{sid}").uncheck().run()
+    table = next(d for d in app.dataframe if "지정" in d.value.columns).value
+    assert len(table) == 4  # 모두 1~3교시

@@ -42,6 +42,7 @@ REASON_REMOTE = "원격 강좌 제외"
 REASON_NO_TIME = "시간 없음·미정"
 REASON_FREE_DAY = "공강 요일"
 REASON_AVOID_PERIOD = "기피 교시"
+REASON_BLOCKED = "비울 시간"
 REASON_PINNED = "지정 분반 아님"
 REASON_AREA = "교양영역 아님"
 REASON_OCU = "타대학(OCU) 학점 한도"
@@ -62,7 +63,8 @@ class FilterOptions:
         include_remote: 시간 없는 원격 강좌 포함.
         include_no_time: '시간 없음'·'미정' 강좌 포함.
         free_days: 공강 요일(day_index).
-        avoid_periods: 기피 교시 번호.
+        avoid_periods: 기피 교시 번호(모든 요일).
+        blocked_slots: 요일별로 비울 칸(day_index, 교시). 알바·동아리처럼 특정 요일의 일부 시간만 막을 때.
         excluded_codes: 제외 과목코드.
         completed_codes: 기이수 과목코드.
         required_codes: 필수 과목코드(반드시 포함).
@@ -82,6 +84,7 @@ class FilterOptions:
     include_no_time: bool = False
     free_days: frozenset[int] = frozenset()
     avoid_periods: frozenset[int] = frozenset()
+    blocked_slots: frozenset[tuple[int, int]] = frozenset()
     excluded_codes: frozenset[str] = frozenset()
     completed_codes: frozenset[str] = frozenset()
     required_codes: frozenset[str] = frozenset()
@@ -176,8 +179,9 @@ def blocked_mask(
     avoid_periods: Iterable[int],
     min_period: int = config.MIN_PERIOD,
     max_period: int = config.MAX_PERIOD,
+    slots: Iterable[tuple[int, int]] = (),
 ) -> int:
-    """공강 요일 전체 칸 + 모든 요일의 기피 교시 칸을 비트마스크로."""
+    """공강 요일 전체 칸 + 모든 요일의 기피 교시 칸 + 요일별로 비울 칸을 비트마스크로."""
     mask = 0
     periods = range(min_period, max_period + 1)
     for day in free_days:
@@ -185,6 +189,9 @@ def blocked_mask(
             mask |= 1 << slot_bit(day, period, min_period, max_period)
     for period in avoid_periods:
         for day in range(len(config.DAYS)):
+            mask |= 1 << slot_bit(day, period, min_period, max_period)
+    for day, period in slots:
+        if min_period <= period <= max_period:
             mask |= 1 << slot_bit(day, period, min_period, max_period)
     return mask
 
@@ -252,14 +259,17 @@ def _eligibility_reason(
 
 
 def _time_reason(course: Course, blocked: int, options: FilterOptions) -> tuple[str, str] | None:
-    """④ 공강 요일·기피 교시. 걸리면 (사유, 세부) 반환."""
+    """④ 공강 요일·기피 교시·비울 시간. 걸리면 (사유, 세부) 반환."""
     if not course.time_mask & blocked:
         return None
     days = sorted({d for d, _ in course.slots if d in options.free_days})
     if days:
         return REASON_FREE_DAY, ",".join(config.DAYS[d] for d in days)
     periods = sorted({p for _, p in course.slots if p in options.avoid_periods})
-    return REASON_AVOID_PERIOD, ",".join(f"{p}교시" for p in periods)
+    if periods:
+        return REASON_AVOID_PERIOD, ",".join(f"{p}교시" for p in periods)
+    cells = sorted(set(course.slots) & options.blocked_slots)
+    return REASON_BLOCKED, ",".join(f"{config.DAYS[d]}{p}" for d, p in cells)
 
 
 def apply_filters(courses: Iterable[Course], options: FilterOptions) -> FilterResult:
@@ -267,7 +277,7 @@ def apply_filters(courses: Iterable[Course], options: FilterOptions) -> FilterRe
     courses = list(courses)
     campuses = resolve_campuses(courses, options)
     include_night = resolve_include_night(courses, options)
-    blocked = blocked_mask(options.free_days, options.avoid_periods)
+    blocked = blocked_mask(options.free_days, options.avoid_periods, slots=options.blocked_slots)
     required = options.all_required
 
     total_by_code = Counter(c.code for c in courses)

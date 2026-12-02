@@ -175,3 +175,13 @@ def test_completed_codes() -> None:
     ]
     assert completed_codes(records, courses) == ["A100", "B200", "E500"]
     assert completed_codes([replace(records[1], grade="F")], courses) == []
+
+
+
+def test_theme_setting(tmp_path) -> None:
+    store = UserDataStore(tmp_path)
+    assert store.theme() == config.DEFAULT_COLOR_THEME
+    store.set_theme("파스텔")
+    assert store.theme() == "파스텔"
+    store.set_theme("없는 테마")
+    assert store.theme() == config.DEFAULT_COLOR_THEME

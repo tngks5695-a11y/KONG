@@ -693,3 +693,23 @@ DEFAULT_PROGRAM_YEARS: Final[int] = 4
 DEPT_NAME_SUFFIXES: Final[tuple[str, ...]] = ("(주)", "(야)")
 #: 저장하는 '내 학과'(개설학과 이름) 최대 개수.
 MY_DEPARTMENTS_MAX: Final[int] = 10
+
+# ---------------------------------------------------------------------------
+# 12. 화면 보완: 휴대폰, 결과 미리보기, 색 테마 (Phase 9)
+# ---------------------------------------------------------------------------
+
+#: 이 폭(px)보다 좁은 화면(휴대폰)에서는 시간표 글자·교시 칸을 줄인다.
+NARROW_SCREEN_PX: Final[int] = 640
+#: 시간표 만들기 결과를 그림으로 미리 볼 개수와 한 줄에 놓을 개수.
+RESULT_PREVIEW_COUNT: Final[int] = 6
+RESULT_PREVIEW_COLUMNS: Final[int] = 3
+#: 시간표 색 테마(이름 → 과목 색 차례). 화면·그림(PNG)·인쇄·엑셀에 같이 쓴다. 글자는 검은색이라 밝은 색만 둔다.
+COLOR_THEMES: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType({
+    "기본": COURSE_COLORS,
+    "파스텔": ("FDE2E4", "E2ECE9", "DFE7FD", "FFF1E6", "E8E8E4", "F0EFEB", "FAD2E1", "BEE1E6", "CDDAFD", "EDDCD2",
+             "D8E2DC", "FFE5D9"),
+    "선명": ("FF9AA2", "7FD8BE", "A0C4FF", "FFD670", "C3A6FF", "FFB563", "9BF6FF", "FFADAD", "B9FBC0", "FDFFB6",
+            "BDB2FF", "FFC6FF"),
+    "흑백(인쇄용)": ("EEEEEE", "D9D9D9", "F7F7F7", "E4E4E4", "CFCFCF", "F2F2F2"),
+})
+DEFAULT_COLOR_THEME: Final[str] = "기본"

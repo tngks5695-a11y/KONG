@@ -10,7 +10,7 @@ from __future__ import annotations
 import html
 import json
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable, Sequence
 
 import pandas as pd
@@ -251,6 +251,19 @@ def has_saturday_night(courses: Iterable[Course]) -> bool:
     return any(d == config.SATURDAY_INDEX and p in config.KNU_SATURDAY_NIGHT_TIMES for c in courses for d, p in c.slots)
 
 
+#: 좁은 화면(휴대폰)에서 시간표 칸을 넓게 쓰도록: 교시 칸을 줄이고 '1교시' 대신 '1', 강의실 줄은 숨긴다.
+#: 화면 표는 칸마다 인라인 스타일을 쓰므로 !important로 덮는다.
+TIMETABLE_NARROW_CSS = (
+    "<style>.tt-grid .tt-short{display:none}"
+    f"@media (max-width:{config.NARROW_SCREEN_PX}px){{"
+    ".tt-grid{font-size:11px!important}"
+    ".tt-grid .tt-period{width:2.4em!important;padding:2px 1px!important;font-size:10px!important}"
+    ".tt-grid td,.tt-grid th{padding:2px 1px!important}"
+    ".tt-grid .tt-long,.tt-grid .tt-room{display:none}.tt-grid .tt-short{display:inline}"
+    ".tt-grid .tt-time{font-size:9px!important}}</style>"
+)
+
+
 def courses_timetable_html(
     courses: Sequence[Course],
     schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE,
@@ -258,38 +271,45 @@ def courses_timetable_html(
     days: Iterable[int] | None = None,
     periods: Iterable[int] | None = None,
     compact: bool = False,
+    palette: Sequence[str] | None = None,
 ) -> str:
     """요일 × 교시 시간표 HTML. 같은 과목의 이어진 교시는 rowspan으로 합치고 과목마다 색을 칠한다.
 
     Args:
         highlight: 연한 초록으로 칠할 빈 칸(공강 표시).
         days, periods: 수업이 없어도 보여 줄 요일·교시.
-        compact: 작은 글씨·강의실 생략(비교 화면).
+        compact: 작은 글씨·강의실 생략(비교 화면·결과 미리보기).
+        palette: 과목 색(색 테마). 없으면 기본 색.
     """
     scheduled = [c for c in courses if not c.is_online]
     grid_days, grid_periods = _extent(scheduled, days, periods)
-    colors = course_colors(scheduled)
+    colors = course_colors(scheduled, palette)
     blocks, covered = _blocks(scheduled)
     marked = set(highlight)
     font = 11 if compact else 13
-    cell_style = f"border:1px solid #bbb;padding:{2 if compact else 4}px {3 if compact else 6}px;text-align:center;vertical-align:middle;"
+    cell_style = (f"border:1px solid #bbb;padding:{2 if compact else 4}px {3 if compact else 6}px;text-align:center;"
+                  "vertical-align:middle;overflow-wrap:anywhere;")  # 띄어쓰기 없는 긴 영어 과목명도 칸 안에서 줄바꿈
     head_style = cell_style + "background:#e8eef7;color:#222;font-weight:600;"
     parts = [
-        f'<table style="border-collapse:collapse;width:100%;table-layout:fixed;font-size:{font}px;">',
-        f'<tr><th style="{head_style}width:{58 if compact else 92}px;">교시</th>'
+        TIMETABLE_NARROW_CSS,
+        f'<table class="tt-grid" style="border-collapse:collapse;width:100%;table-layout:fixed;font-size:{font}px;">',
+        f'<tr><th class="tt-period" style="{head_style}width:{58 if compact else 92}px;">교시</th>'
         + "".join(f'<th style="{head_style}">{config.DAYS[d]}</th>' for d in grid_days)
         + "</tr>",
     ]
     for period in grid_periods:
         start, _ = schedule.interval(period)
-        time_text = "" if compact else f"<br><span style='font-size:11px;'>{start // 60:02d}:{start % 60:02d}</span>"
-        row = [f'<td style="{head_style}">{period}교시{time_text}</td>']
+        time_text = "" if compact else f"<br><span class='tt-time' style='font-size:11px;'>{start // 60:02d}:{start % 60:02d}</span>"
+        label = f"<span class='tt-long'>{period}교시</span><span class='tt-short'>{period}</span>"
+        row = [f'<td class="tt-period" style="{head_style}">{label}{time_text}</td>']
         for day in grid_days:
             if (day, period) in covered:
                 continue
             if (day, period) in blocks:
                 span, course = blocks[(day, period)]
-                room = "" if compact or not course.room else f"<br><span style='font-size:11px;'>{html.escape(course.room)}</span>"
+                room = "" if compact or not course.room else (
+                    f"<br><span class='tt-room' style='font-size:11px;'>{html.escape(course.room)}</span>"
+                )
                 row.append(
                     f'<td rowspan="{span}" style="{cell_style}background:#{colors[course.key]};color:#111;">'
                     f"<b>{html.escape(course.name)}</b>{room}</td>"
@@ -312,9 +332,11 @@ def courses_timetable_html(
     return "".join(parts)
 
 
-def timetable_html(combo: Combination, schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE) -> str:
+def timetable_html(
+    combo: Combination, schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE, palette: Sequence[str] | None = None
+) -> str:
     """조합 하나의 시간표 HTML(courses_timetable_html 참고)."""
-    return courses_timetable_html(combo.courses, schedule)
+    return courses_timetable_html(combo.courses, schedule, palette=palette)
 
 
 # ---------------------------------------------------------------------------
@@ -339,12 +361,13 @@ def _script_json(data: object) -> str:
 
 
 def canvas_layout(
-    courses: Sequence[Course], title: str, schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE
+    courses: Sequence[Course], title: str, schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE,
+    palette: Sequence[str] | None = None,
 ) -> dict:
     """이미지로 그릴 시간표 배치(픽셀 좌표, 색, 글자). JS는 이 값대로 그리기만 한다."""
     scheduled = [c for c in courses if not c.is_online]
     days, periods = grid_extent(scheduled)
-    colors = course_colors(scheduled)
+    colors = course_colors(scheduled, palette)
     blocks, _ = _blocks(scheduled)
     top = CANVAS_TITLE_HEIGHT + CANVAS_HEADER_HEIGHT
     column = {d: CANVAS_PERIOD_WIDTH + i * CANVAS_DAY_WIDTH for i, d in enumerate(days)}
@@ -454,7 +477,8 @@ document.getElementById("print").onclick = () => window.print();
 
 
 def printable_html(
-    title: str, courses: Sequence[Course], schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE, subtitle: str = ""
+    title: str, courses: Sequence[Course], schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE, subtitle: str = "",
+    palette: Sequence[str] | None = None,
 ) -> str:
     """인쇄·보관용 HTML 문서(시간표 + 과목 목록). 브라우저로 열어 인쇄하거나 PDF로 저장한다."""
     rows = "".join(
@@ -479,7 +503,7 @@ button{{font:inherit;padding:6px 14px;margin-bottom:12px}}
 </style></head><body>
 <button onclick="window.print()">인쇄</button>
 <h1>{html.escape(title)}</h1><p class="sub">{html.escape(subtitle)} · 총 {credits:g}학점 · {len(courses)}과목</p>
-{courses_timetable_html(courses, schedule)}
+{courses_timetable_html(courses, schedule, palette=palette)}
 <table class="list"><tr>{head}</tr>{rows}</table>
 </body></html>"""
 
@@ -531,6 +555,25 @@ class CourseFilter:
     grades: frozenset[int] = frozenset()
     categories: frozenset[Category] = frozenset()
     query: str = ""
+    days: frozenset[int] = frozenset()  # 수업이 모두 이 요일 안에 있는 강좌(빈 시간대 찾기)
+    periods: tuple[int, int] | None = None  # 수업이 모두 이 교시 범위 안에 있는 강좌
+    credits: frozenset[float] = frozenset()
+    include_online: bool = True  # 수업 칸이 없는 강좌(원격·시간 미정)
+
+    @property
+    def time_limited(self) -> bool:
+        """요일·교시·학점·원격 조건 중 하나라도 걸려 있는지."""
+        return bool(self.days or self.periods or self.credits or not self.include_online)
+
+    def _fits_time(self, course: Course) -> bool:
+        if not course.slots:
+            return self.include_online
+        if self.days and any(day not in self.days for day, _ in course.slots):
+            return False
+        if self.periods:
+            low, high = self.periods
+            return all(low <= period <= high for _, period in course.slots)
+        return True
 
     def __call__(self, course: Course) -> bool:
         """조건을 통과하는지."""
@@ -541,6 +584,10 @@ class CourseFilter:
                 return False
             if self.grades and course.grade and not course.grade & self.grades:
                 return False
+        if self.credits and course.credits not in self.credits:
+            return False
+        if not self._fits_time(course):
+            return False
         terms = self.query.lower().split()
         if not terms:
             return True
@@ -554,7 +601,7 @@ def hidden_by_filter(courses: Iterable[Course], keep: CourseFilter) -> int:
     """검색어는 맞지만 학과·학년 조건 때문에 안 보이는 강좌 수(검색어가 없으면 0). 조건을 풀어 보라고 알릴 때 쓴다."""
     if not keep.query.strip() or not (keep.departments or keep.grades):
         return 0
-    loose = CourseFilter(categories=keep.categories, query=keep.query)
+    loose = replace(keep, departments=frozenset(), grades=frozenset())
     return sum(1 for c in courses if loose(c) and not keep(c))
 
 

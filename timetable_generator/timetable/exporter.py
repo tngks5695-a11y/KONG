@@ -40,9 +40,9 @@ SUMMARY_HEADERS = ("순위", "점수", "%", "학점", "전공 학점", "등교 �
 SUMMARY_WIDTHS = (6, 8, 6, 6, 9, 9, 80, 8, 10)
 
 
-def course_colors(courses: Sequence[Course]) -> dict[tuple[str, str], str]:
-    """과목(코드, 분반)마다 색. 시간표에 칸이 있는 과목 순서대로 팔레트를 돈다."""
-    palette = config.COURSE_COLORS
+def course_colors(courses: Sequence[Course], palette: Sequence[str] | None = None) -> dict[tuple[str, str], str]:
+    """과목(코드, 분반)마다 색. 시간표에 칸이 있는 과목 순서대로 팔레트(없으면 기본 색)를 돈다."""
+    palette = palette or config.COURSE_COLORS
     scheduled = [c for c in courses if c.slots]
     return {c.key: palette[i % len(palette)] for i, c in enumerate(scheduled)}
 
@@ -109,10 +109,12 @@ def _write_row(ws: Worksheet, row: int, values: Sequence[object], header: bool =
             cell.fill = HEADER_FILL
 
 
-def _write_grid(ws: Worksheet, top: int, combo: Combination, schedule: PeriodSchedule) -> int:
+def _write_grid(
+    ws: Worksheet, top: int, combo: Combination, schedule: PeriodSchedule, palette: Sequence[str] | None = None
+) -> int:
     """요일 × 교시 격자를 쓰고 다음 빈 행 번호를 돌려준다."""
     days, periods = grid_extent(combo.courses)
-    colors = course_colors(combo.courses)
+    colors = course_colors(combo.courses, palette)
     header = ["교시", *(config.DAYS[d] for d in days)]
     _write_row(ws, top, header, header=True)
     row_of = {p: top + 1 + i for i, p in enumerate(periods)}
@@ -150,13 +152,14 @@ def _write_grid(ws: Worksheet, top: int, combo: Combination, schedule: PeriodSch
 
 
 def _write_combination_sheet(
-    ws: Worksheet, rank: int, combo: Combination, schedule: PeriodSchedule, label: str | None = None
+    ws: Worksheet, rank: int, combo: Combination, schedule: PeriodSchedule, label: str | None = None,
+    palette: Sequence[str] | None = None,
 ) -> None:
     breakdown = combo.breakdown
     score_text = f"{combo.score:.2f}점" + (f"({breakdown.percent:.0f}%)" if breakdown else "")
     head = label if label is not None else f"{rank}위"
     _cell(ws, 1, 1, f"{head} · {score_text} · {combo.credits:g}학점(전공 {combo.major_credits:g})").font = TITLE_FONT
-    row = _write_grid(ws, 3, combo, schedule)
+    row = _write_grid(ws, 3, combo, schedule, palette)
     if combo.unscheduled:
         ws.cell(row=row, column=1, value="원격·시간 없는 강좌").font = BOLD
         names = ", ".join(f"{c.name}({c.credits:g}학점, {c.time_status.value})" for c in combo.unscheduled)
@@ -168,7 +171,7 @@ def _write_combination_sheet(
     for offset, header in enumerate(LIST_HEADERS):
         cell = ws.cell(row=row, column=offset + 1, value=header)
         cell.font, cell.fill, cell.alignment, cell.border = BOLD, HEADER_FILL, CENTER, BORDER
-    colors = course_colors(combo.courses)
+    colors = course_colors(combo.courses, palette)
     for course in combo.courses:
         row += 1
         values = (
@@ -211,6 +214,7 @@ def export_combinations(
     schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE,
     title: str = "",
     labels: Sequence[str] | None = None,
+    palette: Sequence[str] | None = None,
 ) -> bytes:
     """조합들을 엑셀로 만든다. ``path``를 주면 저장도 한다. 반환: xlsx 바이트(다운로드용).
 
@@ -221,6 +225,7 @@ def export_combinations(
         schedule: 교시표(격자 왼쪽 시각 표시).
         title: 요약 시트 맨 위 제목(예: 학기 이름).
         labels: 시트 이름·제목으로 쓸 이름(내 시간표 이름 등). 없으면 "N위".
+        palette: 과목 색(색 테마). 없으면 기본 색.
     """
     ranks = list(ranks) if ranks is not None else list(range(1, len(combinations) + 1))
     names = _sheet_names(labels) if labels is not None else [_sheet_name(rank) for rank in ranks]
@@ -239,7 +244,7 @@ def export_combinations(
              combo.variant_count, name),
         )
         sheet = wb.create_sheet(name)
-        _write_combination_sheet(sheet, rank, combo, schedule, labels[i] if labels is not None else None)
+        _write_combination_sheet(sheet, rank, combo, schedule, labels[i] if labels is not None else None, palette)
     for offset, width in enumerate(SUMMARY_WIDTHS, start=1):
         summary.column_dimensions[get_column_letter(offset)].width = width
     buffer = io.BytesIO()
