@@ -68,6 +68,8 @@ class FilterOptions:
         required_codes: 필수 과목코드(반드시 포함).
         pinned_sections: 과목코드 → 허용 분반. 여기 있는 과목도 필수로 본다.
         general_areas: 교양영역 필터. 주면 이 영역의 교양만 남긴다(영역을 모르는 교양은 제외).
+        extra_codes: 학과·학년·이수구분·캠퍼스 등(①~③)을 건너뛰고 항상 후보로 넣을 과목코드
+            (필수는 아님). 직접 추가한 강좌에 쓴다.
     """
 
     departments: frozenset[str] = frozenset()
@@ -85,6 +87,7 @@ class FilterOptions:
     required_codes: frozenset[str] = frozenset()
     pinned_sections: Mapping[str, frozenset[str]] = field(default_factory=dict)
     general_areas: frozenset[str] | None = None
+    extra_codes: frozenset[str] = frozenset()
 
     @property
     def all_required(self) -> frozenset[str]:
@@ -278,7 +281,7 @@ def apply_filters(courses: Iterable[Course], options: FilterOptions) -> FilterRe
             if pinned and course.section not in pinned:
                 removed.append(Removal(course, REASON_PINNED))
                 continue
-        else:
+        elif course.code not in options.extra_codes:
             reason = _eligibility_reason(course, options, campuses, include_night)
             if reason:
                 removed.append(Removal(course, reason))

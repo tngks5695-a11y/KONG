@@ -122,3 +122,74 @@ def test_semester_signature() -> None:
     base = semester_signature(semester("가", {}))
     assert semester_signature(semester("나", {})) == base  # 이름만 바뀌면 다시 읽을 필요 없음
     assert semester_signature(semester("가", {"time": "언제"})) != base
+
+
+# ---------------------------------------------------------------------------
+# Phase 6: 공강 표시, 이미지·인쇄, 비교, 시간표 경고
+# ---------------------------------------------------------------------------
+
+
+def test_highlight_and_extent() -> None:
+    from timetable.views import courses_timetable_html
+
+    markup = courses_timetable_html([DATA1], highlight={(TUE, 1), (TUE, 2)}, days=range(6), periods=range(0, 12))
+    rows = cells(markup)
+    assert len(rows) == 1 + 12 and sum(map(sum, rows)) == len(rows) * (1 + 6)  # 0~11교시 × 월~토
+    assert markup.count(">빔<") == 2
+    compact = courses_timetable_html([DATA1], compact=True)
+    assert "공학관101" not in compact and "자료구조" in compact
+
+
+def test_canvas_layout_and_script_escaping() -> None:
+    from timetable.views import canvas_height, canvas_layout, timetable_canvas_html
+
+    sneaky = make_course("X1", name="</script><img src=x onerror=alert(1)>", slots=block(MON, 1, 2))
+    layout = canvas_layout([sneaky, REMOTE], "제목 & <b>")
+    assert layout["blocks"][0]["name"] == sneaky.name and layout["blocks"][0]["h"] == 2 * layout["rows"][0]["h"]
+    assert layout["notes"] == ["원격·시간 없는 강좌: 원격교양(원격)"]
+    markup = timetable_canvas_html(layout, "a.png")
+    assert markup.count("</script>") == 1 and "<img" not in markup  # 이름은 스크립트 밖으로 나가지 못한다
+    assert "\\u003c/script\\u003e" in markup
+    assert canvas_height(layout) > layout["height"]
+
+
+def test_printable_html_escapes() -> None:
+    from timetable.views import printable_html
+
+    doc = printable_html("<시간표>", [DATA1, make_course("X1", name="<b>굵게</b>", slots=block(TUE, 5, 5))], subtitle="2026-2")
+    assert doc.startswith("<!doctype html>") and "<script" not in doc
+    assert "&lt;시간표&gt;" in doc and "&lt;b&gt;굵게&lt;/b&gt;" in doc and "<b>굵게</b>" not in doc
+    assert "총 6학점 · 2과목" in doc
+
+
+def test_compare_frame_and_matrix() -> None:
+    from timetable.scorer import Scorer
+    from timetable.views import compare_frame, course_matrix
+
+    entries = [("A", [DATA1, OS]), ("B", [DATA2, OS, REMOTE])]
+    frame = compare_frame(entries, Scorer()).set_index("항목")
+    assert frame.loc["총 학점"].tolist() == ["6", "9"]
+    assert frame.loc["공강 요일(월~금)"].tolist() == ["수, 목, 금", "월, 수, 목, 금"]
+    assert frame.loc["등교 일수"].tolist() == ["2일", "1일"]
+    matrix = course_matrix(entries)
+    assert matrix.columns.tolist() == ["과목", "학점", "A", "B", "공통"]
+    rows = {r["과목"]: r for r in matrix.to_dict("records")}
+    assert rows["자료구조 (A100)"]["A"] == "01반" and rows["자료구조 (A100)"]["B"] == "02반"
+    assert rows["운영체제 (B200)"]["공통"] == "✓" and rows["원격교양 (G900)"]["공통"] == ""
+
+
+def test_timetable_warnings() -> None:
+    from timetable.views import timetable_warnings
+
+    assert timetable_warnings([]) == []
+    few = timetable_warnings([DATA1])
+    assert len(few) == 1 and "최저 신청 학점" in few[0]
+    assert timetable_warnings([DATA1], senior=True) == []
+    clash = make_course("Z1", name="겹침", slots={(MON, 2)})
+    ocu = [make_course(f"O{i}", name=f"(타)과목{i}", category=Category.GENERAL) for i in range(2)]
+    many = [make_course(f"M{i}", credits=3, slots={(4, i + 1)}) for i in range(7)]
+    texts = timetable_warnings([DATA1, clash, DATA2, *ocu, *many])
+    assert any("시간이 겹칩니다: 자료구조 · 겹침" in t for t in texts)
+    assert any("같은 과목(A100)이 2번" in t for t in texts)
+    assert any("타대학(OCU)" in t for t in texts)
+    assert any("이월학점을 포함해도" in t for t in texts)  # 3×12 = 36학점

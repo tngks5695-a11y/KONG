@@ -3,7 +3,9 @@
 실행: ``streamlit run timetable/app.py`` (프로젝트 폴더에서)
 
 학기마다 개설강좌 파일(엑셀·CSV·Word·한글)을 올리면 학기별로 보관하고, 고른 학기의 데이터로
-조건에 맞는 시간표를 만든다. 보관 위치는 ~/.timetable_generator (환경 변수 TIMETABLE_HOME로 변경).
+조건에 맞는 시간표를 만든다. 메뉴: 시간표 만들기 · 내 시간표(편집·저장·출력·공유) · 비교·공강 ·
+시험·과제 D-day · 학점 계산기 · 데이터 확인. 보관 위치는 ~/.timetable_generator
+(환경 변수 TIMETABLE_HOME로 변경).
 """
 
 from __future__ import annotations
@@ -19,6 +21,27 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from timetable import config  # noqa: E402
+from timetable.app_pages import (  # noqa: E402
+    MENU_KEY,
+    PAGE_AGENDA,
+    PAGE_COMPARE,
+    PAGE_DATA,
+    PAGE_EDITOR,
+    PAGE_GENERATOR,
+    PAGE_GPA,
+    PAGES,
+    SEARCH_KEY,
+    AppContext,
+    agenda_page,
+    compare_page,
+    data_page,
+    editor_page,
+    gpa_page,
+    md,
+    open_in_editor,
+    read_share_link,
+    save_new_timetable,
+)
 from timetable.catalog import (  # noqa: E402
     ROLE_AREAS,
     ROLE_COURSES,
@@ -33,13 +56,14 @@ from timetable.exporter import export_combinations  # noqa: E402
 from timetable.filters import FilterOptions, apply_filters  # noqa: E402
 from timetable.importers import SUPPORTED_EXTENSIONS, hwp_reader_available  # noqa: E402
 from timetable.loader import auto_map_columns  # noqa: E402
+from timetable.mytable import course_to_dict  # noqa: E402
 from timetable.scorer import ScoreOptions, Scorer  # noqa: E402
 from timetable.solver import SolverOptions, solve  # noqa: E402
+from timetable.userdata import UserDataStore  # noqa: E402
 from timetable.views import (  # noqa: E402
     alternatives_frame,
     combination_courses_frame,
     course_options,
-    courses_frame,
     credit_warnings,
     department_options,
     period_label,
@@ -244,22 +268,63 @@ def mapping_editor(store: SemesterStore, semester_id: str, report) -> None:
 # ---------------------------------------------------------------------------
 
 
-def conditions_section(data: CatalogData) -> dict:
-    """탐색 조건 위젯. 반환: 조건 값 사전."""
-    courses = data.courses
+def condition_defaults() -> dict:
+    """'시간표 만들기' 조건 위젯의 기본값(키 → 값). 위젯에 기본값을 넘기지 않고 세션에 둔다.
+
+    메뉴를 옮기면 Streamlit이 보이지 않는 위젯 값을 지우므로, keep_widget_state가 매번 다시 적어 둔다.
+    위젯에 기본값까지 넘기면 '기본값과 세션 값이 함께 있다'는 경고가 뜨므로 기본값은 여기에만 둔다.
+    """
+    defaults = {
+        "grades": [], "credits": (float(config.DEFAULT_MIN_CREDITS), float(config.DEFAULT_MAX_CREDITS)),
+        "min_major": DEFAULT_MIN_MAJOR, "free_days": [], "avoid": [], "campus_mode": "자동", "night": "auto",
+        "inc_general": True, "inc_other": False, "inc_remote": True, "inc_notime": False,
+        "max_online": config.DEFAULT_MAX_ONLINE_COURSES, "max_general": 0.0, "max_courses": 0,
+        "cons_mode": config.DEFAULT_CONSECUTIVE_MODE, "max_run": config.DEFAULT_MAX_CONSECUTIVE,
+        "lunch": list(config.LUNCH_PERIODS), "early": list(config.EARLY_PERIODS), "top_k": config.DEFAULT_TOP_K,
+        "timeout": int(config.DEFAULT_TIMEOUT_SEC), "merge": "layout",
+    }
+    defaults.update({f"w_{key}": float(config.DEFAULT_SCORE_WEIGHTS[key]) for key in config.SCORE_KEYS})
+    return defaults
+
+
+#: 학기마다 따로 두는 조건 위젯 키 앞부분(뒤에 학기 id).
+SEMESTER_KEY_PREFIXES = ("dept_", "req_", "pin_", "exc_", "done_", "camp_", "areas_")
+
+
+def keep_widget_state() -> None:
+    """보이지 않는 메뉴의 조건 값이 지워지지 않게 다시 적어 둔다(Streamlit 권장 방법)."""
+    keys = set(condition_defaults())
+    for key in list(st.session_state.keys()):
+        if key in keys or key.startswith(SEMESTER_KEY_PREFIXES):
+            st.session_state[key] = st.session_state[key]
+
+
+def _state(key: str, default: object, options: list | None = None) -> None:
+    """위젯 키의 세션 값을 준비한다(없으면 기본값, 목록이면 지금 고를 수 있는 값만 남김)."""
+    if key not in st.session_state:
+        st.session_state[key] = default
+    elif options is not None and isinstance(st.session_state[key], list):
+        allowed = set(options)
+        st.session_state[key] = [v for v in st.session_state[key] if v in allowed]
+
+
+def conditions_section(data: CatalogData, courses: list) -> dict:
+    """탐색 조건 위젯. 반환: 조건 값 사전. courses는 학기 강좌 + 직접 추가한 강좌."""
     sid = data.semester.id
+    for key, default in condition_defaults().items():
+        _state(key, default)
     st.sidebar.header("2. 내 조건")
     depts = department_options(courses)
     values: dict = {}
+    _state(f"dept_{sid}", [], depts)
     values["departments"] = st.sidebar.multiselect("학과(개설학과)", depts, key=f"dept_{sid}")
     values["grades"] = st.sidebar.multiselect("학년", [1, 2, 3, 4, 5, 6], key="grades")
     values["credits"] = st.sidebar.slider(
-        "학점 범위", 1.0, float(config.REG_MAX_WITH_CARRYOVER),
-        (float(config.DEFAULT_MIN_CREDITS), float(config.DEFAULT_MAX_CREDITS)), step=CREDIT_STEP, key="credits",
+        "학점 범위", 1.0, float(config.REG_MAX_WITH_CARRYOVER), step=CREDIT_STEP, key="credits",
     )
     for warning in credit_warnings(*values["credits"], values["grades"]):
         st.sidebar.warning(warning)
-    values["min_major"] = st.sidebar.number_input("전공 최소 학점", 0.0, 24.0, DEFAULT_MIN_MAJOR, CREDIT_STEP, key="min_major")
+    values["min_major"] = st.sidebar.number_input("전공 최소 학점", 0.0, 24.0, step=CREDIT_STEP, key="min_major")
     values["free_days"] = st.sidebar.multiselect(
         "공강 요일", WEEKDAYS, format_func=lambda d: config.DAYS[d], key="free_days"
     )
@@ -267,70 +332,75 @@ def conditions_section(data: CatalogData) -> dict:
 
     options = course_options(courses)
     with st.sidebar.expander("과목 지정 (필수·제외·기이수)"):
+        _state(f"req_{sid}", [], list(options))
         values["required"] = st.multiselect("반드시 넣을 과목", list(options), format_func=options.get, key=f"req_{sid}")
         pinned = {}
         for code in values["required"]:
             sections = section_options(courses, code)
             if len(sections) > 1:
+                _state(f"pin_{sid}_{code}", list(sections), list(sections))
                 picked = st.multiselect(
-                    f"{options[code]} 분반", list(sections), default=list(sections), format_func=sections.get,
-                    key=f"pin_{sid}_{code}",
+                    f"{options[code]} 분반", list(sections), format_func=sections.get, key=f"pin_{sid}_{code}",
                 )
                 if picked and len(picked) < len(sections):
                     pinned[code] = frozenset(picked)
         values["pinned"] = pinned
+        _state(f"exc_{sid}", [], list(options))
+        _state(f"done_{sid}", [], list(options))
         values["excluded"] = st.multiselect("뺄 과목", list(options), format_func=options.get, key=f"exc_{sid}")
         values["completed"] = st.multiselect("이미 들은 과목", list(options), format_func=options.get, key=f"done_{sid}")
 
     with st.sidebar.expander("후보 범위 (캠퍼스·야간·교양 등)"):
         campuses = sorted({c.campus for c in courses if c.campus})
         values["campus_auto"] = st.radio("캠퍼스", ["자동", "직접 선택"], horizontal=True, key="campus_mode") == "자동"
-        values["campuses"] = (
-            [] if values["campus_auto"] else st.multiselect("허용 캠퍼스", campuses, default=campuses, key=f"camp_{sid}")
-        )
+        if values["campus_auto"]:
+            values["campuses"] = []
+        else:
+            _state(f"camp_{sid}", campuses, campuses)
+            values["campuses"] = st.multiselect("허용 캠퍼스", campuses, key=f"camp_{sid}")
         values["night"] = st.radio("야간 강좌", list(NIGHT_MODES), format_func=NIGHT_MODES.get, horizontal=True, key="night")
-        values["include_general"] = st.checkbox("교양 포함", True, key="inc_general")
-        values["include_other"] = st.checkbox("일반선택·교직 등 포함", False, key="inc_other")
-        values["include_remote"] = st.checkbox("원격 강좌 포함", True, key="inc_remote")
-        values["include_no_time"] = st.checkbox("시간 없음·미정 강좌 포함", False, key="inc_notime")
-        values["max_online"] = st.number_input(
-            "원격·시간 없는 강좌 최대 수", 0, 10, config.DEFAULT_MAX_ONLINE_COURSES, key="max_online"
-        )
-        values["max_general"] = st.number_input("교양 최대 학점 (0이면 제한 없음)", 0.0, 24.0, 0.0, CREDIT_STEP, key="max_general")
-        values["max_courses"] = st.number_input("최대 과목 수 (0이면 제한 없음)", 0, 12, 0, key="max_courses")
+        values["include_general"] = st.checkbox("교양 포함", key="inc_general")
+        values["include_other"] = st.checkbox("일반선택·교직 등 포함", key="inc_other")
+        values["include_remote"] = st.checkbox("원격 강좌 포함", key="inc_remote")
+        values["include_no_time"] = st.checkbox("시간 없음·미정 강좌 포함", key="inc_notime")
+        values["max_online"] = st.number_input("원격·시간 없는 강좌 최대 수", 0, 10, key="max_online")
+        values["max_general"] = st.number_input("교양 최대 학점 (0이면 제한 없음)", 0.0, 24.0, step=CREDIT_STEP, key="max_general")
+        values["max_courses"] = st.number_input("최대 과목 수 (0이면 제한 없음)", 0, 12, key="max_courses")
         areas = sorted(set(data.areas.values()))
-        values["areas"] = st.multiselect("교양영역(비우면 전체)", areas, key=f"areas_{sid}") if areas else []
+        if areas:
+            _state(f"areas_{sid}", [], areas)
+            values["areas"] = st.multiselect("교양영역(비우면 전체)", areas, key=f"areas_{sid}")
+        else:
+            values["areas"] = []
 
     st.sidebar.header("3. 선호도")
     weights = {}
     for key in config.SCORE_KEYS:
         weights[key] = st.sidebar.slider(
-            f"{config.SCORE_LABELS[key]} 가중치", 0.0, WEIGHT_MAX, float(config.DEFAULT_SCORE_WEIGHTS[key]), WEIGHT_STEP,
-            key=f"w_{key}",
+            f"{config.SCORE_LABELS[key]} 가중치", 0.0, WEIGHT_MAX, step=WEIGHT_STEP, key=f"w_{key}",
         )
     values["weights"] = weights
     with st.sidebar.expander("점수 세부 설정"):
         values["consecutive_mode"] = st.radio(
             "연강", list(CONSECUTIVE_MODES), format_func=CONSECUTIVE_MODES.get, key="cons_mode"
         )
-        values["max_run"] = st.number_input("허용 연속 교시 N", 1, 8, config.DEFAULT_MAX_CONSECUTIVE, key="max_run")
+        values["max_run"] = st.number_input("허용 연속 교시 N", 1, 8, key="max_run")
         values["lunch"] = st.multiselect(
-            "점심시간 교시(하나라도 비면 점심 가능)", ALL_PERIODS, default=list(config.LUNCH_PERIODS),
-            format_func=period_label, key="lunch",
+            "점심시간 교시(하나라도 비면 점심 가능)", ALL_PERIODS, format_func=period_label, key="lunch",
         )
-        values["early"] = st.multiselect(
-            "이른 수업 교시", ALL_PERIODS, default=list(config.EARLY_PERIODS), format_func=period_label, key="early"
-        )
+        values["early"] = st.multiselect("이른 수업 교시", ALL_PERIODS, format_func=period_label, key="early")
 
     st.sidebar.header("4. 결과")
-    values["top_k"] = st.sidebar.number_input("결과 개수", 1, MAX_TOP_K, config.DEFAULT_TOP_K, key="top_k")
-    values["timeout"] = st.sidebar.number_input("탐색 시간 제한(초)", 1, MAX_TIMEOUT, int(config.DEFAULT_TIMEOUT_SEC), key="timeout")
+    values["top_k"] = st.sidebar.number_input("결과 개수", 1, MAX_TOP_K, key="top_k")
+    values["timeout"] = st.sidebar.number_input("탐색 시간 제한(초)", 1, MAX_TIMEOUT, key="timeout")
     values["merge"] = st.sidebar.radio("결과 묶기", list(MERGE_MODES), format_func=MERGE_MODES.get, key="merge")
     return values
 
 
-def build_options(values: dict) -> tuple[FilterOptions, SolverOptions, ScoreOptions]:
-    """위젯 값 → 필터·탐색·점수 설정."""
+def build_options(
+    values: dict, extra_codes: frozenset[str] = frozenset()
+) -> tuple[FilterOptions, SolverOptions, ScoreOptions]:
+    """위젯 값 → 필터·탐색·점수 설정. extra_codes(직접 추가한 강좌)는 학과·이수구분과 상관없이 후보."""
     filter_options = FilterOptions(
         departments=frozenset(values["departments"]),
         grades=frozenset(values["grades"]),
@@ -347,6 +417,7 @@ def build_options(values: dict) -> tuple[FilterOptions, SolverOptions, ScoreOpti
         required_codes=frozenset(values["required"]),
         pinned_sections=values["pinned"],
         general_areas=frozenset(values["areas"]) if values["areas"] else None,
+        extra_codes=extra_codes,
     )
     low, high = values["credits"]
     solver_options = SolverOptions(
@@ -381,8 +452,8 @@ def values_key(values: dict) -> str:
 # ---------------------------------------------------------------------------
 
 
-def results_tab(data: CatalogData, search: dict) -> None:
-    """요약, 결과 목록, 시간표, 내보내기."""
+def results_tab(data: CatalogData, search: dict, root: str) -> None:
+    """요약, 결과 목록, 시간표, 편집·저장, 내보내기."""
     result, filtered = search["result"], search["filtered"]
     cols = st.columns(4)
     cols[0].metric("평가한 조합", f"{result.solutions:,}")
@@ -426,6 +497,17 @@ def results_tab(data: CatalogData, search: dict) -> None:
         elif combo.variant_count > 1:
             st.caption(f"분반만 다른 조합 {combo.variant_count}개")
     st.dataframe(combination_courses_frame(combo), hide_index=True)
+    sid = data.semester.id
+    snapshots = [course_to_dict(c) for c in combo.courses]
+    left, right = st.columns(2)
+    left.button(
+        "이 시간표 편집하기 (과목 추가·교체·직접 추가)", type="primary", on_click=open_in_editor,
+        args=(sid, snapshots, f"결과 {rank}위"), key=f"edit_result_{rank}",
+    )
+    right.button(
+        "내 시간표로 저장", on_click=save_new_timetable, args=(root, sid, snapshots, f"결과 {rank}위"),
+        key=f"save_result_{rank}",
+    )
     st.subheader("엑셀로 내보내기")
     picked = st.multiselect(
         "내보낼 시간표", list(range(1, len(combos) + 1)),
@@ -442,35 +524,47 @@ def results_tab(data: CatalogData, search: dict) -> None:
         )
 
 
-def main() -> None:
-    """화면 전체."""
-    st.set_page_config(page_title="시간표 자동 생성기", layout="wide")
-    root = str(default_data_home())
-    store = get_store(root)
-    semester_id = semester_section(store, root)
-
-    st.title("수강신청 시간표 자동 생성기")
-    if not semester_id:
-        st.markdown(
-            "왼쪽에서 **개설강좌 파일**을 올리세요. 학교 포털 엑셀, 학과 시간표(Word·한글 표), 교양 편성표를 "
-            "함께 올릴 수 있고 학기별로 보관됩니다."
+def links_section(userdata: UserDataStore) -> None:
+    """수강신청 바로가기 링크와 편집."""
+    links = userdata.links()
+    for index, (name, url) in enumerate(links):
+        st.sidebar.link_button(name, url)
+    with st.sidebar.expander("바로가기 편집"):
+        st.caption("2026-2 수강신청 안내문: 학교 홈페이지의 『수강신청 바로가기』로 접속해 신청합니다.")
+        text = st.text_area(
+            "한 줄에 '이름 | 주소'", value="\n".join(f"{n} | {u}" for n, u in links), height=90, key="links_text",
         )
+        if st.button("바로가기 저장", key="links_save"):
+            pairs = []
+            for line in text.splitlines():
+                if line.strip():
+                    name, _, url = line.rpartition("|") if "|" in line else ("", "", line)
+                    pairs.append((name.strip(), url.strip()))
+            problems = userdata.set_links(pairs)
+            for problem in problems:
+                st.error(problem)
+            if not problems:
+                st.rerun()
+
+
+def generator_page(ctx: AppContext, root: str) -> None:
+    """조건을 고르고 시간표를 자동으로 만든다."""
+    if ctx.data is None:
+        st.info("왼쪽에서 학기 데이터를 고르거나 올려 주세요.")
         return
-    semester = store.get(semester_id)
-    data = get_catalog(root, semester_id, semester_signature(semester))
-    st.caption(
-        f"{semester.label} · 강좌 {len(data.courses):,}개 · 강의시간 해석 실패 {len(data.failures)}개 · "
-        f"교양영역 {len(data.areas):,}과목"
-    )
-    values = conditions_section(data)
+    data = ctx.data
+    courses = list(ctx.courses)
+    semester = ctx.semester
+    values = conditions_section(data, courses)
     if st.sidebar.button("시간표 만들기", type="primary"):
         try:
-            filter_options, solver_options, score_options = build_options(values)
+            custom = frozenset(c.code for c in ctx.planner.custom_courses)
+            filter_options, solver_options, score_options = build_options(values, custom)
             with st.spinner("시간표를 찾는 중…"):
-                filtered = apply_filters(data.courses, filter_options)
+                filtered = apply_filters(courses, filter_options)
                 result = solve(filtered.groups, solver_options, scorer=Scorer(score_options))
-            st.session_state["search"] = {
-                "semester": semester_id,
+            st.session_state[SEARCH_KEY] = {
+                "semester": semester.id,
                 "signature": semester_signature(semester),
                 "values": values_key(values),
                 "filtered": filtered,
@@ -478,43 +572,67 @@ def main() -> None:
             }
         except ValueError as error:
             st.error(str(error))
-
-    search = st.session_state.get("search")
-    if search and (search["semester"] != semester_id or search["signature"] != semester_signature(semester)):
+    search = st.session_state.get(SEARCH_KEY)
+    if search and (search["semester"] != semester.id or search["signature"] != semester_signature(semester)):
         search = None
-    tabs = st.tabs(["시간표 결과", "원격·시간 없는 강좌", "파싱 실패 리포트", "데이터 확인"])
-    with tabs[0]:
-        if not search:
-            st.info("왼쪽에서 학과·학년·학점 등 조건을 고르고 **시간표 만들기**를 누르세요.")
-        else:
-            if search["values"] != values_key(values):
-                st.caption("조건이 바뀌었습니다. 아래 결과는 이전 조건입니다. **시간표 만들기**를 다시 누르세요.")
-            results_tab(data, search)
-    with tabs[1]:
-        pool = (
-            [c for g in search["filtered"].groups for c in g.sections if c.is_online] if search else
-            [c for c in data.courses if c.is_online]
+    if not search:
+        st.info("왼쪽에서 학과·학년·학점 등 조건을 고르고 **시간표 만들기**를 누르세요. 결과에서 마음에 드는 시간표를 "
+                "골라 **편집하기**를 누르면 과목을 더하거나 바꿀 수 있습니다.")
+        return
+    if search["values"] != values_key(values):
+        st.caption("조건이 바뀌었습니다. 아래 결과는 이전 조건입니다. **시간표 만들기**를 다시 누르세요.")
+    results_tab(data, search, root)
+
+
+def main() -> None:
+    """화면 전체."""
+    st.set_page_config(page_title="시간표 자동 생성기", layout="wide")
+    keep_widget_state()
+    read_share_link()
+    toast = st.session_state.pop("toast", None)
+    if toast:
+        st.toast(md(toast))
+    root = str(default_data_home())
+    store = get_store(root)
+    userdata = UserDataStore(Path(root))
+    page = st.sidebar.radio("메뉴", PAGES, key=MENU_KEY)
+    links_section(userdata)
+    semester_id = semester_section(store, root)
+
+    st.title("수강신청 시간표 자동 생성기")
+    ctx = AppContext(store, userdata)
+    if semester_id:
+        semester = store.get(semester_id)
+        data = get_catalog(root, semester_id, semester_signature(semester))
+        planner = userdata.planner(semester_id)
+        courses = tuple(data.courses) + tuple(planner.custom_courses)
+        ctx = AppContext(store, userdata, semester, data, planner, courses, {c.key: c for c in courses})
+        custom = f" · 직접 추가 {len(planner.custom_courses)}개" if planner.custom_courses else ""
+        st.caption(
+            f"{semester.label} · 강좌 {len(data.courses):,}개{custom} · 강의시간 해석 실패 {len(data.failures)}개 · "
+            f"교양영역 {len(data.areas):,}과목"
         )
-        st.caption("후보 중 수업 칸이 없는 강좌입니다. 시간 충돌 검사에서 빠지고, 한 시간표에 넣을 수 있는 수는 조건의 '원격·시간 없는 강좌 최대 수'로 정합니다.")
-        st.dataframe(courses_frame(pool), hide_index=True)
-    with tabs[2]:
-        failures = data.build.failures_frame()
-        st.markdown(f"**강의시간을 해석하지 못한 강좌 {len(failures)}개** (탐색 후보에서 빠짐)")
-        st.dataframe(failures, hide_index=True)
-        issues = data.issues_frame()
-        problems = issues[issues["level"].isin(["error", "warning"])]
-        st.markdown(f"**읽는 중 제외·수정된 행 {len(problems)}개**")
-        st.dataframe(problems, hide_index=True)
-    with tabs[3]:
-        for report in data.reports:
-            st.markdown(f"**{report.name}** · {report.format or report.role} · {report.rows:,}행")
-            for table in report.tables:
-                state = "사용" if table.used else "건너뜀"
-                st.caption(f"{table.name} {table.title} — {state} {table.rows}행 {table.note}")
-        st.dataframe(
-            data.table.drop(columns=["extra", "merged_rows"], errors="ignore").astype(str).head(config.PREVIEW_ROWS),
-            hide_index=True,
+        for problem in planner.problems:
+            st.warning(problem)
+    elif page not in (PAGE_COMPARE, PAGE_GPA):
+        st.markdown(
+            "왼쪽에서 **개설강좌 파일**을 올리세요. 학교 포털 엑셀, 학과 시간표(Word·한글 표), 교양 편성표를 "
+            "함께 올릴 수 있고 학기별로 보관됩니다."
         )
+        return
+
+    if page == PAGE_GENERATOR:
+        generator_page(ctx, root)
+    elif page == PAGE_EDITOR:
+        editor_page(ctx)
+    elif page == PAGE_COMPARE:
+        compare_page(ctx)
+    elif page == PAGE_AGENDA:
+        agenda_page(ctx)
+    elif page == PAGE_GPA:
+        gpa_page(ctx)
+    elif page == PAGE_DATA:
+        data_page(ctx)
 
 
 main()

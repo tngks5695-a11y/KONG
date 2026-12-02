@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import io
+import re
 from pathlib import Path
 from typing import Sequence
 
@@ -68,13 +69,39 @@ def runs(periods: Sequence[int]) -> list[tuple[int, int]]:
     return result
 
 
+_SHEET_FORBIDDEN = re.compile(r"[\[\]:*?/\\]")
+
+
 def _sheet_name(rank: int) -> str:
     return f"{rank}위"[: config.EXCEL_SHEET_NAME_MAX]
 
 
+def _sheet_names(labels: Sequence[str]) -> list[str]:
+    """엑셀에서 쓸 수 있는 서로 다른 시트 이름(금지 문자 제거, 31자 이하)."""
+    names: list[str] = []
+    for label in labels:
+        base = _SHEET_FORBIDDEN.sub(" ", label).strip(" '") or "시간표"
+        name = base[: config.EXCEL_SHEET_NAME_MAX]
+        number = 2
+        while name in names or name == "요약":
+            suffix = f" ({number})"
+            name = base[: config.EXCEL_SHEET_NAME_MAX - len(suffix)] + suffix
+            number += 1
+        names.append(name)
+    return names
+
+
+def _cell(ws: Worksheet, row: int, column: int, value: object):
+    """셀에 값을 쓴다. '='로 시작하는 글자는 수식이 아니라 글자로 저장한다(공유받은 과목명 등)."""
+    cell = ws.cell(row=row, column=column, value=value)
+    if isinstance(value, str) and value.startswith("="):
+        cell.data_type = "s"
+    return cell
+
+
 def _write_row(ws: Worksheet, row: int, values: Sequence[object], header: bool = False) -> None:
     for col, value in enumerate(values, start=1):
-        cell = ws.cell(row=row, column=col, value=value)
+        cell = _cell(ws, row, col, value)
         cell.border = BORDER
         cell.alignment = CENTER if header else LEFT
         if header:
@@ -106,7 +133,7 @@ def _write_grid(ws: Worksheet, top: int, combo: Combination, schedule: PeriodSch
                 first_row, last_row, col = row_of[start], row_of[end], col_of[day]
                 if last_row > first_row:
                     ws.merge_cells(start_row=first_row, start_column=col, end_row=last_row, end_column=col)
-                cell = ws.cell(row=first_row, column=col, value=f"{course.name}\n{course.room}".strip())
+                cell = _cell(ws, first_row, col, f"{course.name}\n{course.room}".strip())
                 cell.alignment, cell.fill, cell.border = CENTER, fill, BORDER
                 for r in range(first_row, last_row + 1):
                     ws.cell(row=r, column=col).fill = fill
@@ -122,15 +149,18 @@ def _write_grid(ws: Worksheet, top: int, combo: Combination, schedule: PeriodSch
     return next_row + 1
 
 
-def _write_combination_sheet(ws: Worksheet, rank: int, combo: Combination, schedule: PeriodSchedule) -> None:
+def _write_combination_sheet(
+    ws: Worksheet, rank: int, combo: Combination, schedule: PeriodSchedule, label: str | None = None
+) -> None:
     breakdown = combo.breakdown
     score_text = f"{combo.score:.2f}점" + (f"({breakdown.percent:.0f}%)" if breakdown else "")
-    ws.cell(row=1, column=1, value=f"{rank}위 · {score_text} · {combo.credits:g}학점(전공 {combo.major_credits:g})").font = TITLE_FONT
+    head = label if label is not None else f"{rank}위"
+    _cell(ws, 1, 1, f"{head} · {score_text} · {combo.credits:g}학점(전공 {combo.major_credits:g})").font = TITLE_FONT
     row = _write_grid(ws, 3, combo, schedule)
     if combo.unscheduled:
         ws.cell(row=row, column=1, value="원격·시간 없는 강좌").font = BOLD
         names = ", ".join(f"{c.name}({c.credits:g}학점, {c.time_status.value})" for c in combo.unscheduled)
-        ws.cell(row=row, column=2, value=names).alignment = LEFT
+        _cell(ws, row, 2, names).alignment = LEFT
         row += 2
     ws.cell(row=row, column=1, value="과목 목록").font = BOLD
     row += 1
@@ -180,6 +210,7 @@ def export_combinations(
     ranks: Sequence[int] | None = None,
     schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE,
     title: str = "",
+    labels: Sequence[str] | None = None,
 ) -> bytes:
     """조합들을 엑셀로 만든다. ``path``를 주면 저장도 한다. 반환: xlsx 바이트(다운로드용).
 
@@ -189,24 +220,26 @@ def export_combinations(
         ranks: 각 조합의 원래 순위(없으면 1부터).
         schedule: 교시표(격자 왼쪽 시각 표시).
         title: 요약 시트 맨 위 제목(예: 학기 이름).
+        labels: 시트 이름·제목으로 쓸 이름(내 시간표 이름 등). 없으면 "N위".
     """
     ranks = list(ranks) if ranks is not None else list(range(1, len(combinations) + 1))
+    names = _sheet_names(labels) if labels is not None else [_sheet_name(rank) for rank in ranks]
     wb = Workbook()
     summary = wb.active
     summary.title = "요약"
-    summary.cell(row=1, column=1, value=title or "시간표 조합").font = TITLE_FONT
+    _cell(summary, 1, 1, title or "시간표 조합").font = TITLE_FONT
     _write_row(summary, 3, SUMMARY_HEADERS, header=True)
-    for i, (rank, combo) in enumerate(zip(ranks, combinations)):
+    for i, (rank, combo, name) in enumerate(zip(ranks, combinations, names)):
         days = len({d for c in combo.courses for d, _ in c.slots})
         percent = round(combo.breakdown.percent) if combo.breakdown else ""
         courses = ", ".join(f"{c.name}({format_slots(c.slots) or c.time_status.value})" for c in combo.courses)
         _write_row(
             summary, 4 + i,
             (rank, round(combo.score, 2), percent, combo.credits, combo.major_credits, days, courses,
-             combo.variant_count, _sheet_name(rank)),
+             combo.variant_count, name),
         )
-        sheet = wb.create_sheet(_sheet_name(rank))
-        _write_combination_sheet(sheet, rank, combo, schedule)
+        sheet = wb.create_sheet(name)
+        _write_combination_sheet(sheet, rank, combo, schedule, labels[i] if labels is not None else None)
     for offset, width in enumerate(SUMMARY_WIDTHS, start=1):
         summary.column_dimensions[get_column_letter(offset)].width = width
     buffer = io.BytesIO()

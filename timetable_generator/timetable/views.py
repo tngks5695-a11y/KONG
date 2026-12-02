@@ -71,6 +71,34 @@ def period_label(period: int, schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE
     return schedule.label(period)
 
 
+def timetable_warnings(courses: Sequence[Course], senior: bool = False) -> list[str]:
+    """시간표 하나의 학칙·구성 경고(학점 규정, 타대학 과목 수, 시간 겹침, 같은 과목 중복)."""
+    warnings = []
+    total = sum(c.credits for c in courses)
+    lowest = config.REG_MIN_CREDITS_SENIOR if senior else config.REG_MIN_CREDITS
+    if courses and total < lowest:
+        warnings.append(f"총 {total:g}학점: 최저 신청 학점({lowest:g}학점)보다 적습니다.")
+    if total > config.REG_MAX_WITH_CARRYOVER:
+        warnings.append(f"총 {total:g}학점: 이월학점을 포함해도 최대 {config.REG_MAX_WITH_CARRYOVER:g}학점까지입니다.")
+    elif total > config.REG_MAX_CREDITS:
+        warnings.append(
+            f"총 {total:g}학점: 기준학점 {config.REG_MAX_CREDITS:g}학점(160학점 학과 {config.REG_MAX_CREDITS_160:g}학점)을 "
+            f"넘습니다. 이월학점(최대 {config.REG_CARRYOVER_MAX:g}학점)이 있어야 합니다."
+        )
+    ocu = [c for c in courses if c.name.startswith(config.OCU_NAME_PREFIX)]
+    if len(ocu) > 1:
+        warnings.append(f"타대학(OCU) 과목은 학기당 1과목({config.REG_OCU_MAX_CREDITS:g}학점)까지입니다: {len(ocu)}과목")
+    codes = Counter(c.code for c in courses)
+    for code, count in codes.items():
+        if count > 1:
+            warnings.append(f"같은 과목({code})이 {count}번 들어 있습니다.")
+    for i, first in enumerate(courses):
+        for second in courses[i + 1:]:
+            if first.code != second.code and (first.conflicts_with(second) or second.conflicts_with(first)):
+                warnings.append(f"시간이 겹칩니다: {first.name} · {second.name}")
+    return warnings
+
+
 def credit_warnings(min_credits: float, max_credits: float, grades: Iterable[int]) -> list[str]:
     """학칙(수강신청 안내문) 학점 규정과 맞지 않으면 경고 문구."""
     warnings = []
@@ -155,52 +183,334 @@ def courses_frame(courses: Iterable[Course]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def timetable_html(combo: Combination, schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE) -> str:
-    """요일 × 교시 시간표 HTML. 같은 과목의 이어진 교시는 rowspan으로 합치고 과목마다 색을 칠한다."""
-    days, periods = grid_extent(combo.courses)
-    colors = course_colors(combo.courses)
-    blocks: dict[tuple[int, int], tuple[int, Course]] = {}  # (요일, 시작 교시) → (칸 수, 과목)
+def _blocks(courses: Sequence[Course]) -> tuple[dict[tuple[int, int], tuple[int, Course]], set[tuple[int, int]]]:
+    """(요일, 시작 교시) → (칸 수, 과목)과, 합쳐져서 그리지 않는 칸."""
+    blocks: dict[tuple[int, int], tuple[int, Course]] = {}
     covered: set[tuple[int, int]] = set()
-    for course in combo.scheduled:
+    for course in courses:
         by_day: dict[int, list[int]] = {}
         for day, period in course.slots:
             by_day.setdefault(day, []).append(period)
         for day, day_periods in by_day.items():
             for start, end in runs(day_periods):
+                if (day, start) in blocks or (day, start) in covered:
+                    continue  # 겹치는 강좌(공유받은 시간표 등)는 먼저 그린 것만
                 blocks[(day, start)] = (end - start + 1, course)
                 covered.update((day, p) for p in range(start + 1, end + 1))
-    cell_style = "border:1px solid #bbb;padding:4px 6px;text-align:center;vertical-align:middle;"
+    return blocks, covered
+
+
+def _extent(
+    courses: Sequence[Course], days: Iterable[int] | None, periods: Iterable[int] | None
+) -> tuple[list[int], list[int]]:
+    base_days, base_periods = grid_extent(courses)
+    if days is not None:
+        base_days = sorted(set(base_days) | set(days))
+    if periods is not None:
+        wanted = set(base_periods) | set(periods)
+        base_periods = list(range(min(wanted), max(wanted) + 1))
+    return base_days, base_periods
+
+
+def has_saturday_night(courses: Iterable[Course]) -> bool:
+    """토요일 야간(13:00부터) 교시가 있는지."""
+    return any(d == config.SATURDAY_INDEX and p in config.KNU_SATURDAY_NIGHT_TIMES for c in courses for d, p in c.slots)
+
+
+def courses_timetable_html(
+    courses: Sequence[Course],
+    schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE,
+    highlight: Iterable[tuple[int, int]] = (),
+    days: Iterable[int] | None = None,
+    periods: Iterable[int] | None = None,
+    compact: bool = False,
+) -> str:
+    """요일 × 교시 시간표 HTML. 같은 과목의 이어진 교시는 rowspan으로 합치고 과목마다 색을 칠한다.
+
+    Args:
+        highlight: 연한 초록으로 칠할 빈 칸(공강 표시).
+        days, periods: 수업이 없어도 보여 줄 요일·교시.
+        compact: 작은 글씨·강의실 생략(비교 화면).
+    """
+    scheduled = [c for c in courses if not c.is_online]
+    grid_days, grid_periods = _extent(scheduled, days, periods)
+    colors = course_colors(scheduled)
+    blocks, covered = _blocks(scheduled)
+    marked = set(highlight)
+    font = 11 if compact else 13
+    cell_style = f"border:1px solid #bbb;padding:{2 if compact else 4}px {3 if compact else 6}px;text-align:center;vertical-align:middle;"
     head_style = cell_style + "background:#e8eef7;color:#222;font-weight:600;"
     parts = [
-        '<table style="border-collapse:collapse;width:100%;table-layout:fixed;font-size:13px;">',
-        f'<tr><th style="{head_style}width:92px;">교시</th>'
-        + "".join(f'<th style="{head_style}">{config.DAYS[d]}</th>' for d in days)
+        f'<table style="border-collapse:collapse;width:100%;table-layout:fixed;font-size:{font}px;">',
+        f'<tr><th style="{head_style}width:{58 if compact else 92}px;">교시</th>'
+        + "".join(f'<th style="{head_style}">{config.DAYS[d]}</th>' for d in grid_days)
         + "</tr>",
     ]
-    for period in periods:
-        start, end = schedule.interval(period)
-        label = f"{period}교시<br><span style='font-size:11px;'>{start // 60:02d}:{start % 60:02d}</span>"
-        row = [f'<td style="{head_style}">{label}</td>']
-        for day in days:
+    for period in grid_periods:
+        start, _ = schedule.interval(period)
+        time_text = "" if compact else f"<br><span style='font-size:11px;'>{start // 60:02d}:{start % 60:02d}</span>"
+        row = [f'<td style="{head_style}">{period}교시{time_text}</td>']
+        for day in grid_days:
             if (day, period) in covered:
                 continue
             if (day, period) in blocks:
                 span, course = blocks[(day, period)]
-                color = colors[course.key]
-                text = f"<b>{html.escape(course.name)}</b><br><span style='font-size:11px;'>{html.escape(course.room)}</span>"
+                room = "" if compact or not course.room else f"<br><span style='font-size:11px;'>{html.escape(course.room)}</span>"
                 row.append(
-                    f'<td rowspan="{span}" style="{cell_style}background:#{color};color:#111;">{text}</td>'
+                    f'<td rowspan="{span}" style="{cell_style}background:#{colors[course.key]};color:#111;">'
+                    f"<b>{html.escape(course.name)}</b>{room}</td>"
                 )
+            elif (day, period) in marked:
+                row.append(f'<td style="{cell_style}background:#{config.FREE_CELL_COLOR};color:#2d6a3e;">빔</td>')
             else:
-                row.append(f'<td style="{cell_style}height:30px;"></td>')
+                row.append(f'<td style="{cell_style}height:{22 if compact else 30}px;"></td>')
         parts.append("<tr>" + "".join(row) + "</tr>")
     parts.append("</table>")
     notes = []
-    if combo.unscheduled:
-        names = ", ".join(f"{html.escape(c.name)}({c.time_status.value})" for c in combo.unscheduled)
+    unscheduled = [c for c in courses if c.is_online]
+    if unscheduled:
+        names = ", ".join(f"{html.escape(c.name)}({c.time_status.value})" for c in unscheduled)
         notes.append(f"<b>원격·시간 없는 강좌:</b> {names}")
-    if any(d == config.SATURDAY_INDEX and p in config.KNU_SATURDAY_NIGHT_TIMES for c in combo.courses for d, p in c.slots):
+    if has_saturday_night(courses):
         notes.append("※ 토요일 10~14교시는 13:00부터(45분 수업 + 5분 휴식)")
     if notes:
-        parts.append("<p style='margin-top:6px;font-size:13px;'>" + "<br>".join(notes) + "</p>")
+        parts.append(f"<p style='margin-top:6px;font-size:{font}px;'>" + "<br>".join(notes) + "</p>")
     return "".join(parts)
+
+
+def timetable_html(combo: Combination, schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE) -> str:
+    """조합 하나의 시간표 HTML(courses_timetable_html 참고)."""
+    return courses_timetable_html(combo.courses, schedule)
+
+
+# ---------------------------------------------------------------------------
+# 이미지 저장·인쇄
+# ---------------------------------------------------------------------------
+
+CANVAS_PERIOD_WIDTH = 92
+CANVAS_DAY_WIDTH = 150
+CANVAS_HEADER_HEIGHT = 34
+CANVAS_ROW_HEIGHT = 46
+CANVAS_TITLE_HEIGHT = 40
+CANVAS_NOTE_HEIGHT = 26
+CANVAS_BUTTON_AREA = 56
+CANVAS_SCALE = 2
+
+
+def _script_json(data: object) -> str:
+    """<script> 안에 넣어도 안전한 JSON(</script> 등으로 빠져나가지 못하게)."""
+    text = json.dumps(data, ensure_ascii=False)
+    return (text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+            .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
+
+
+def canvas_layout(
+    courses: Sequence[Course], title: str, schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE
+) -> dict:
+    """이미지로 그릴 시간표 배치(픽셀 좌표, 색, 글자). JS는 이 값대로 그리기만 한다."""
+    scheduled = [c for c in courses if not c.is_online]
+    days, periods = grid_extent(scheduled)
+    colors = course_colors(scheduled)
+    blocks, _ = _blocks(scheduled)
+    top = CANVAS_TITLE_HEIGHT + CANVAS_HEADER_HEIGHT
+    column = {d: CANVAS_PERIOD_WIDTH + i * CANVAS_DAY_WIDTH for i, d in enumerate(days)}
+    row = {p: top + i * CANVAS_ROW_HEIGHT for i, p in enumerate(periods)}
+    notes = []
+    unscheduled = [c for c in courses if c.is_online]
+    if unscheduled:
+        notes.append("원격·시간 없는 강좌: " + ", ".join(f"{c.name}({c.time_status.value})" for c in unscheduled))
+    if has_saturday_night(courses):
+        notes.append("※ 토요일 10~14교시는 13:00부터")
+    width = CANVAS_PERIOD_WIDTH + len(days) * CANVAS_DAY_WIDTH
+    height = top + len(periods) * CANVAS_ROW_HEIGHT + len(notes) * CANVAS_NOTE_HEIGHT + (8 if notes else 0)
+    return {
+        "title": title,
+        "width": width,
+        "height": height,
+        "scale": CANVAS_SCALE,
+        "header": [{"x": column[d], "w": CANVAS_DAY_WIDTH, "text": config.DAYS[d]} for d in days],
+        "rows": [
+            {"y": row[p], "h": CANVAS_ROW_HEIGHT, "label": f"{p}교시",
+             "time": "{:02d}:{:02d}".format(*divmod(schedule.interval(p)[0], 60))}
+            for p in periods
+        ],
+        "blocks": [
+            {"x": column[day], "y": row[start], "w": CANVAS_DAY_WIDTH, "h": span * CANVAS_ROW_HEIGHT,
+             "color": f"#{colors[course.key]}", "name": course.name, "room": course.room}
+            for (day, start), (span, course) in sorted(blocks.items())
+        ],
+        "notes": notes,
+        "gridTop": CANVAS_TITLE_HEIGHT,
+        "headerHeight": CANVAS_HEADER_HEIGHT,
+        "periodWidth": CANVAS_PERIOD_WIDTH,
+    }
+
+
+def canvas_height(layout: dict) -> int:
+    """컴포넌트 높이(그림 + 버튼)."""
+    return int(layout["height"] + CANVAS_BUTTON_AREA)
+
+
+def timetable_canvas_html(layout: dict, filename: str) -> str:
+    """시간표를 캔버스에 그리고 '이미지로 저장(PNG)'·'인쇄' 버튼을 붙인 HTML(st.components.v1.html용)."""
+    data = _script_json({**layout, "filename": filename})
+    return """<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;}
+.bar{display:flex;gap:8px;margin:0 0 8px 0}
+button{font:inherit;font-size:14px;padding:6px 12px;border:1px solid #c9ced6;border-radius:6px;background:#fff;cursor:pointer}
+button:hover{background:#f3f5f8}
+canvas{max-width:100%;height:auto;border:1px solid #e3e6ea}
+@media print{.bar{display:none}canvas{border:none;width:100%}}
+</style></head><body>
+<div class="bar"><button id="save">이미지로 저장 (PNG)</button><button id="print">인쇄</button></div>
+<canvas id="tt"></canvas>
+<script>
+(() => {
+const L = """ + data + """;
+const c = document.getElementById("tt"), s = L.scale;
+c.width = L.width * s; c.height = L.height * s; c.style.width = L.width + "px";
+const g = c.getContext("2d"); g.scale(s, s);
+const FONT = '"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
+g.fillStyle = "#fff"; g.fillRect(0, 0, L.width, L.height);
+g.fillStyle = "#111"; g.font = "bold 17px " + FONT; g.textBaseline = "middle";
+g.fillText(L.title, 4, L.gridTop / 2);
+const bodyTop = L.gridTop + L.headerHeight;
+const bottom = L.rows.length ? L.rows[L.rows.length - 1].y + L.rows[L.rows.length - 1].h : bodyTop;
+g.fillStyle = "#e8eef7"; g.fillRect(0, L.gridTop, L.width, L.headerHeight); g.fillRect(0, bodyTop, L.periodWidth, bottom - bodyTop);
+g.textAlign = "center"; g.fillStyle = "#222"; g.font = "bold 14px " + FONT;
+for (const h of L.header) g.fillText(h.text, h.x + h.w / 2, L.gridTop + L.headerHeight / 2);
+g.fillText("교시", L.periodWidth / 2, L.gridTop + L.headerHeight / 2);
+for (const r of L.rows) {
+  g.font = "bold 13px " + FONT; g.fillStyle = "#222"; g.fillText(r.label, L.periodWidth / 2, r.y + r.h / 2 - 8);
+  g.font = "11px " + FONT; g.fillStyle = "#555"; g.fillText(r.time, L.periodWidth / 2, r.y + r.h / 2 + 9);
+}
+g.strokeStyle = "#c8ccd2"; g.lineWidth = 1;
+for (const r of L.rows) { g.beginPath(); g.moveTo(0, r.y + 0.5); g.lineTo(L.width, r.y + 0.5); g.stroke(); }
+g.beginPath(); g.moveTo(0, bottom - 0.5); g.lineTo(L.width, bottom - 0.5); g.stroke();
+g.beginPath(); g.moveTo(L.periodWidth + 0.5, L.gridTop); g.lineTo(L.periodWidth + 0.5, bottom); g.stroke();
+for (const h of L.header) { g.beginPath(); g.moveTo(h.x + h.w - 0.5, L.gridTop); g.lineTo(h.x + h.w - 0.5, bottom); g.stroke(); }
+function wrap(text, width, font) {
+  g.font = font; const lines = []; let line = "";
+  for (const ch of String(text)) {
+    if (g.measureText(line + ch).width > width && line) { lines.push(line); line = ch; } else { line += ch; }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+for (const b of L.blocks) {
+  g.fillStyle = b.color; g.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+  const nameFont = "bold 13px " + FONT, roomFont = "11px " + FONT;
+  let lines = wrap(b.name, b.w - 12, nameFont);
+  const room = b.room ? wrap(b.room, b.w - 12, roomFont) : [];
+  const max = Math.max(1, Math.floor((b.h - 8) / 16) - room.length);
+  if (lines.length > max) { lines = lines.slice(0, max); lines[max - 1] = lines[max - 1].slice(0, -1) + "…"; }
+  const total = (lines.length + room.length) * 16; let y = b.y + b.h / 2 - total / 2 + 8;
+  g.fillStyle = "#111"; g.font = nameFont; for (const t of lines) { g.fillText(t, b.x + b.w / 2, y); y += 16; }
+  g.fillStyle = "#333"; g.font = roomFont; for (const t of room) { g.fillText(t, b.x + b.w / 2, y); y += 16; }
+}
+g.textAlign = "left"; g.fillStyle = "#333"; g.font = "13px " + FONT;
+L.notes.forEach((n, i) => g.fillText(n, 4, bottom + 16 + i * 26));
+document.getElementById("save").onclick = () => c.toBlob((blob) => {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = L.filename;
+  document.body.appendChild(a); a.click(); a.remove();
+});
+document.getElementById("print").onclick = () => window.print();
+})();
+</script></body></html>"""
+
+
+def printable_html(
+    title: str, courses: Sequence[Course], schedule: PeriodSchedule = DEFAULT_PERIOD_SCHEDULE, subtitle: str = ""
+) -> str:
+    """인쇄·보관용 HTML 문서(시간표 + 과목 목록). 브라우저로 열어 인쇄하거나 PDF로 저장한다."""
+    rows = "".join(
+        "<tr>" + "".join(f"<td>{html.escape(str(v))}</td>" for v in values) + "</tr>"
+        for values in (
+            (c.code, c.section, c.name, f"{c.credits:g}", c.category_raw or CATEGORY_LABELS[c.category], c.professor,
+             format_slots(c.slots) or c.time_status.value, c.room)
+            for c in courses
+        )
+    )
+    credits = sum(c.credits for c in courses)
+    head = "".join(f"<th>{h}</th>" for h in ("과목코드", "분반", "과목명", "학점", "이수구분", "교수", "강의시간", "강의실"))
+    return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(title)}</title>
+<style>
+body{{font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;margin:24px;color:#111;background:#fff}}
+h1{{font-size:20px;margin:0 0 4px}} p.sub{{margin:0 0 12px;color:#555}}
+table.list{{border-collapse:collapse;width:100%;margin-top:16px;font-size:13px}}
+table.list th,table.list td{{border:1px solid #bbb;padding:4px 6px;text-align:left}} table.list th{{background:#e8eef7}}
+button{{font:inherit;padding:6px 14px;margin-bottom:12px}}
+@media print{{button{{display:none}} body{{margin:8mm}}}}
+</style></head><body>
+<button onclick="window.print()">인쇄</button>
+<h1>{html.escape(title)}</h1><p class="sub">{html.escape(subtitle)} · 총 {credits:g}학점 · {len(courses)}과목</p>
+{courses_timetable_html(courses, schedule)}
+<table class="list"><tr>{head}</tr>{rows}</table>
+</body></html>"""
+
+
+# ---------------------------------------------------------------------------
+# 내 시간표 편집·비교
+# ---------------------------------------------------------------------------
+
+
+def candidate_frame(courses: Sequence[Course], kinds: Sequence[str] | None = None) -> pd.DataFrame:
+    """추가·교체 후보 표."""
+    rows = []
+    for index, c in enumerate(courses):
+        row = {
+            "과목코드": c.code, "분반": c.section, "과목명": c.name, "학점": c.credits,
+            "이수구분": c.category_raw or CATEGORY_LABELS[c.category], "강의시간": format_slots(c.slots) or c.time_status.value,
+            "교수": c.professor, "강의실": c.room, "개설학과": c.dept, "교양영역": c.area, "캠퍼스": c.campus,
+        }
+        if kinds is not None:
+            row = {"종류": kinds[index], **row}
+        rows.append(row)
+    columns = (["종류"] if kinds is not None else []) + [
+        "과목코드", "분반", "과목명", "학점", "이수구분", "강의시간", "교수", "강의실", "개설학과", "교양영역", "캠퍼스"
+    ]
+    return pd.DataFrame(rows, columns=columns)
+
+
+def compare_frame(entries: Sequence[tuple[str, Sequence[Course]]], scorer) -> pd.DataFrame:
+    """시간표 비교 표(행: 항목, 열: 시간표)."""
+    from timetable.freetime import free_blocks, free_days
+
+    rows: dict[str, dict[str, object]] = {}
+    for name, courses in entries:
+        summary = {
+            "총 학점": f"{sum(c.credits for c in courses):g}",
+            "전공 학점": f"{sum(c.credits for c in courses if c.category is Category.MAJOR):g}",
+            "교양 학점": f"{sum(c.credits for c in courses if c.category is Category.GENERAL):g}",
+            "과목 수": str(len(courses)),
+            "원격·시간 없음": str(sum(1 for c in courses if c.is_online)),
+            "공강 요일(월~금)": ", ".join(config.DAYS[d] for d in free_days(free_blocks(courses))) or "없음",
+        }
+        breakdown = scorer.breakdown(tuple(courses))
+        for item in breakdown.items:
+            summary[item.label] = item.raw_text
+        summary["선호도 점수"] = f"{breakdown.total:.2f} ({breakdown.percent:.0f}%)"
+        for label, value in summary.items():
+            rows.setdefault(label, {})[name] = value
+    frame = pd.DataFrame.from_dict(rows, orient="index")
+    frame.index.name = "항목"
+    return frame.reset_index().astype(str)
+
+
+def course_matrix(entries: Sequence[tuple[str, Sequence[Course]]]) -> pd.DataFrame:
+    """과목 × 시간표 표. 칸에는 들어 있는 분반, 모든 시간표에 있으면 '공통' 표시."""
+    names = [name for name, _ in entries]
+    courses: dict[str, Course] = {}
+    cells: dict[str, dict[str, str]] = {}
+    for name, items in entries:
+        for course in items:
+            courses.setdefault(course.code, course)
+            cells.setdefault(course.code, {})[name] = f"{course.section}반"
+    rows = []
+    for code, course in sorted(courses.items(), key=lambda kv: kv[1].name):
+        row = {"과목": f"{course.name} ({code})", "학점": course.credits}
+        row.update({name: cells[code].get(name, "") for name in names})
+        row["공통"] = "✓" if len(cells[code]) == len(names) else ""
+        rows.append(row)
+    return pd.DataFrame(rows, columns=["과목", "학점", *names, "공통"])

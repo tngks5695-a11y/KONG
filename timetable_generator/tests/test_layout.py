@@ -136,3 +136,17 @@ def test_two_required_ocu_warns() -> None:
     result = apply_filters([ocu("O1"), ocu("O2")], FilterOptions(required_codes=frozenset({"O1", "O2"})))
     assert {g.code for g in result.groups} == {"O1", "O2"}
     assert any("OCU" in p and "O1, O2" in p for p in result.problems)
+
+
+def test_extra_codes_are_always_candidates() -> None:
+    """직접 추가한 강좌는 학과·이수구분 필터와 상관없이 후보(필수는 아님)."""
+    from timetable.mytable import make_custom_course
+
+    custom = make_custom_course("직접001", "스터디", 3, "전공선택", block(WED, 1, 2))
+    options = FilterOptions(departments=frozenset({"컴퓨터공학과"}), include_other=False)
+    assert "직접001" not in {g.code for g in apply_filters([MAJOR, custom], options).groups}  # 학과가 달라 빠짐
+    result = apply_filters([MAJOR, custom], replace(options, extra_codes=frozenset({"직접001"})))
+    groups = {g.code: g for g in result.groups}
+    assert "직접001" in groups and not groups["직접001"].required
+    blocked = replace(options, extra_codes=frozenset({"직접001"}), free_days=frozenset({WED}))
+    assert "직접001" not in {g.code for g in apply_filters([MAJOR, custom], blocked).groups}  # 공강 요일은 적용

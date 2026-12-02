@@ -86,3 +86,17 @@ def test_saturday_night_note_and_alternatives() -> None:
     assert any(t.startswith("※ 토요일 10~14교시는 13:00부터") for t in words)
     assert "교양 대안(같은 시간표 모양) 2개" in words
     assert "교양가, 교양나" in words
+
+
+def test_labels_and_formula_safe_text() -> None:
+    from timetable.exporter import _sheet_names
+
+    tricky = make_course("X1", name='=HYPERLINK("http://x","클릭")', slots=block(MON, 1, 2))
+    data = export_combinations([Combination((tricky,), 3.0)], labels=["내 시간표: A/B?"], title="=1+1")
+    wb = load_workbook(io.BytesIO(data))
+    assert wb.sheetnames == ["요약", "내 시간표  A B"]
+    sheet = wb["내 시간표  A B"]
+    assert sheet["A1"].value.startswith("내 시간표: A/B? · ")
+    assert sheet["B4"].value.startswith('=HYPERLINK') and sheet["B4"].data_type == "s"  # 수식이 아니라 글자
+    assert wb["요약"]["A1"].data_type == "s"
+    assert _sheet_names(["a", "a", "요약", "x" * 40, "[]:*?/\\"]) == ["a", "a (2)", "요약 (2)", "x" * 31, "시간표"]

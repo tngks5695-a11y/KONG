@@ -561,3 +561,95 @@ EXCEL_SHEET_NAME_MAX: Final[int] = 31
 
 #: 데이터 확인 탭에서 미리 보여 줄 행 수.
 PREVIEW_ROWS: Final[int] = 300
+
+# ---------------------------------------------------------------------------
+# 9. 내 시간표·공유·일정·평점 (Phase 6)
+# ---------------------------------------------------------------------------
+
+#: 보관함 파일. 학기 폴더 안: 직접 추가한 강좌·내 시간표·일정. 보관함 루트: 바로가기 링크·평점 기록.
+PLANNER_FILE: Final[str] = "planner.json"
+SETTINGS_FILE: Final[str] = "settings.json"
+GPA_FILE: Final[str] = "gpa.json"
+
+#: 수강신청 바로가기 기본 링크(화면에서 바꿀 수 있음).
+#: 2026학년도 2학기 수강신청 안내문: "우리 대학교 홈페이지 『수강신청 바로가기』에 접속한 후 수강 신청".
+#: 학교 공지도 포털 검색 대신 대표 홈페이지를 거쳐 접속하라고 안내하므로 홈페이지를 기본으로 둔다.
+DEFAULT_LINKS: Final[tuple[tuple[str, str], ...]] = (
+    ("수강신청 바로가기 (학교 홈페이지)", "https://www.kongju.ac.kr/"),
+)
+#: 바로가기 링크로 받을 주소 형식(그 밖의 형식은 저장하지 않음).
+LINK_SCHEMES: Final[tuple[str, ...]] = ("https://", "http://")
+
+#: 직접 추가한 강좌: 과목코드 = 앞부분 + 일련번호(예: "직접001"), 분반은 하나.
+CUSTOM_CODE_PREFIX: Final[str] = "직접"
+CUSTOM_CODE_DIGITS: Final[int] = 3
+CUSTOM_SECTION: Final[str] = "01"
+CUSTOM_SOURCE: Final[str] = "직접 추가"
+#: 직접 추가할 때 고르는 이수구분(전공·교양·기타 판별은 CATEGORY_* 규칙을 그대로 쓴다).
+CUSTOM_CATEGORY_CHOICES: Final[tuple[str, ...]] = (
+    "전공필수", "전공선택", "전공기초", "교양필수", "교양선택", "일반선택", "교직", "기타",
+)
+CUSTOM_DEFAULT_CREDITS: Final[float] = 3.0
+CUSTOM_MAX_CREDITS: Final[float] = 12.0
+#: 저장·공유 코드로 받는 강좌 한 개의 최대 학점(현장실습 18학점 등을 포함하는 넉넉한 상한).
+COURSE_MAX_CREDITS: Final[float] = 30.0
+#: 저장·공유 코드로 받는 대상학년 최대값.
+GRADE_MAX: Final[int] = 6
+#: 이름·강의실·교수 등 글자 칸 최대 길이(저장·공유 코드 모두).
+TEXT_FIELD_MAX: Final[int] = 100
+
+#: 편집 되돌리기 최대 단계.
+EDIT_HISTORY_MAX: Final[int] = 30
+#: 내 시간표 이름 기본값 앞부분(시간표 A, 시간표 B, …).
+TIMETABLE_NAME_PREFIX: Final[str] = "시간표"
+
+#: 공유 코드: JSON → zlib → base64url. 링크로도 쓸 수 있게 ?share=코드.
+SHARE_VERSION: Final[int] = 1
+SHARE_QUERY_PARAM: Final[str] = "share"
+SHARE_MAX_CODE_LENGTH: Final[int] = 20_000
+SHARE_MAX_JSON_BYTES: Final[int] = 200_000
+SHARE_MAX_COURSES: Final[int] = 40
+SHARE_ZLIB_LEVEL: Final[int] = 9
+
+#: 비교할 수 있는 시간표 수.
+COMPARE_MAX: Final[int] = 4
+
+#: 공강 추출 기본 범위: 월~금, 1~9교시.
+FREE_DEFAULT_DAYS: Final[int] = 5
+FREE_DEFAULT_FIRST: Final[int] = 1
+FREE_DEFAULT_LAST: Final[int] = 9
+FREE_CELL_COLOR: Final[str] = "E3F6E8"
+
+#: 시험·과제 일정 종류와 '곧 다가옴' 기준(일).
+EVENT_KINDS: Final[tuple[str, ...]] = ("시험", "과제", "퀴즈", "발표", "기타")
+DDAY_SOON_DAYS: Final[int] = 7
+
+#: 캘린더(.ics) 내보내기 기본 학기 기간 [가정]: 1학기 3월 2일·2학기 9월 1일부터 15주
+#: (2026-2 안내문의 '한 학기 총 15주'). 화면에서 바꿀 수 있다.
+SEMESTER_WEEKS: Final[int] = 15
+SEMESTER_START_DATES: Final[Mapping[str, tuple[int, int]]] = MappingProxyType({"1": (3, 2), "2": (9, 1)})
+CALENDAR_PRODID: Final[str] = "-//timetable_generator//KO"
+
+#: 평점 4.5 만점 [가정: 안내문에 A°(A0) 표기와 '재이수 성적은 A° 이하' 규정이 있음].
+GRADE_POINTS: Final[Mapping[str, float]] = MappingProxyType(
+    {"A+": 4.5, "A0": 4.0, "B+": 3.5, "B0": 3.0, "C+": 2.5, "C0": 2.0, "D+": 1.5, "D0": 1.0, "F": 0.0}
+)
+#: 학점은 인정하지만 평점에는 넣지 않는 성적(P, 사회봉사 S 등).
+PASS_GRADES: Final[tuple[str, ...]] = ("P", "S")
+#: 학점도 평점도 없는 성적.
+NO_CREDIT_GRADES: Final[tuple[str, ...]] = ("NP", "U")
+#: 취득 학점에서 빼는 평점 성적.
+FAILING_GRADES: Final[tuple[str, ...]] = ("F",)
+GPA_MAX: Final[float] = 4.5
+#: 2018학년도 2학기부터 재이수 교과목 성적은 A° 이하(2026-2 수강신청 안내문).
+RETAKE_MAX_GRADE: Final[str] = "A0"
+GPA_KINDS: Final[tuple[str, ...]] = ("전공", "교양", "기타")
+
+#: 내 시간표 화면: 추가·교체 후보 표에 한 번에 보여 줄 최대 행 수(검색으로 좁힌다).
+EDITOR_CANDIDATE_ROWS: Final[int] = 300
+#: 직접 추가 화면에서 고를 수 있는 교시 범위(0교시~14교시).
+CUSTOM_GRID_LAST_PERIOD: Final[int] = 14
+#: 시험·과제 일정 기본 날짜(오늘부터 며칠 뒤).
+EVENT_DEFAULT_DAYS_AHEAD: Final[int] = 7
+#: 비교 화면에서 고를 수 있는 탐색 결과 순위 수.
+COMPARE_RESULT_RANKS: Final[int] = 10
