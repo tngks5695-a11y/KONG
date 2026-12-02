@@ -21,6 +21,7 @@ from timetable.config import DEFAULT_PERIOD_SCHEDULE, PeriodSchedule
 from timetable.exporter import course_colors, grid_extent, runs
 from timetable.models import Category, Course
 from timetable.parser import format_slots
+from timetable.scorer import Scorer
 from timetable.solver import Combination
 
 CATEGORY_LABELS = {Category.MAJOR: "전공", Category.GENERAL: "교양", Category.OTHER: "기타"}
@@ -128,7 +129,7 @@ def timetable_warnings(courses: Sequence[Course], senior: bool = False) -> list[
 def credit_warnings(min_credits: float, max_credits: float, grades: Iterable[int]) -> list[str]:
     """학칙(수강신청 안내문) 학점 규정과 맞지 않으면 경고 문구."""
     warnings = []
-    senior = any(g >= 4 for g in grades)
+    senior = any(g >= config.SENIOR_GRADE for g in grades)
     lowest = config.REG_MIN_CREDITS_SENIOR if senior else config.REG_MIN_CREDITS
     if min_credits < lowest:
         who = "4학년 이상" if senior else "학기당"
@@ -611,7 +612,7 @@ def table_order(course: Course) -> tuple:
     return (order[course.category], course.name, course.section)
 
 
-def compare_frame(entries: Sequence[tuple[str, Sequence[Course]]], scorer) -> pd.DataFrame:
+def compare_frame(entries: Sequence[tuple[str, Sequence[Course]]], scorer: Scorer) -> pd.DataFrame:
     """시간표 비교 표(행: 항목, 열: 시간표)."""
     from timetable.freetime import free_blocks, free_days
 

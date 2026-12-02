@@ -27,6 +27,7 @@ from typing import Callable, Sequence
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.worksheet import Worksheet
 
 from timetable import config
 from timetable.config import DEFAULT_PERIOD_SCHEDULE, minutes_to_hhmm
@@ -117,6 +118,11 @@ LAB_KEYWORDS = ("실습", "실험")
 NIGHT_PERIODS = tuple(sorted(config.NIGHT_PERIOD_LABELS.values()))
 NIGHT_LETTER = {v: k for k, v in config.NIGHT_PERIOD_LABELS.items()}
 SPLIT_PROBABILITY = 0.6  # 3시간 수업을 2+1로 나눌 확률
+MIN_SPLIT_HOURS = 2  # 두 요일로 나눌 수 있는 가장 짧은 주당 교시
+HALF_SPLIT_HOURS = 4  # 이 교시 이상이면 반씩 두 요일로
+#: 짧은 수업: 주당 교시 → (나눌 때, 한 번에 할 때) 블록 길이
+SMALL_SPLITS = {3: ((2, 1), (3,)), 2: ((1, 1), (2,))}
+RANGE_MIN_PERIODS = 2  # 이 수 이상 이어진 교시는 '1-3'처럼 범위로 적는다
 LETTER_NIGHT_PROBABILITY = 0.5  # 야간 교시를 A/B로 표기할 확률
 ROOM_COLUMN_BLANK_PROBABILITY = 0.5  # 강의실을 시간 문자열에 넣었을 때 강의실 칸을 비울 확률
 ROOM_FLOORS = range(1, 6)
@@ -160,14 +166,13 @@ def _hours_for(name: str, credits: float) -> int:
 
 def _blocks_for(hours: int, rng: random.Random, force_split: bool = False) -> list[int]:
     """주당 교시 수를 요일별 연속 블록 길이로 나눈다. ``force_split``이면 2개 요일로."""
-    if force_split and hours >= 2:
+    if force_split and hours >= MIN_SPLIT_HOURS:
         return [hours - hours // 2, hours // 2]
-    if hours >= 4:
+    if hours >= HALF_SPLIT_HOURS:
         return [hours // 2, hours - hours // 2]
-    if hours == 3:
-        return [2, 1] if rng.random() < SPLIT_PROBABILITY else [3]
-    if hours == 2:
-        return [1, 1] if rng.random() < SPLIT_PROBABILITY else [2]
+    if hours in SMALL_SPLITS:
+        split, whole = SMALL_SPLITS[hours]
+        return list(split) if rng.random() < SPLIT_PROBABILITY else list(whole)
     return [hours]
 
 
@@ -231,7 +236,7 @@ def render_range(s: Schedule, letters: bool, room: str) -> str:
     """"월1-3 수4" (연속 2교시 이상은 범위, 구분자는 '-' 또는 '~')."""
     parts = []
     for d, ps in s.items():
-        if len(ps) >= 2 and _is_consecutive(ps):
+        if len(ps) >= RANGE_MIN_PERIODS and _is_consecutive(ps):
             sep = "-" if ps[0] % 2 else "~"
             parts.append(f"{config.DAYS[d]}{_period_token(ps[0], letters)}{sep}{_period_token(ps[-1], letters)}")
         else:
@@ -373,7 +378,7 @@ def _showcase_plans(skeletons: Sequence[_Skeleton], rng: random.Random) -> list[
     order = list(range(len(skeletons)))
     rng.shuffle(order)
     plans: dict[int, _Plan] = {}
-    splittable = [i for i in order if skeletons[i].hours >= 2]
+    splittable = [i for i in order if skeletons[i].hours >= MIN_SPLIT_HOURS]
     for i in splittable[:SHOWCASE_CONTINUATION_COUNT]:
         plans[i] = _Plan(KIND_CONTINUATION)
     free = [i for i in order if i not in plans]
@@ -482,7 +487,7 @@ WIDE_COLUMN_WIDTH = 30
 WIDE_HEADERS = {"강의시간", "요일/시간", "교과목명", "강좌명"}
 
 
-def _style_header(ws, row: int, ncols: int) -> None:
+def _style_header(ws: Worksheet, row: int, ncols: int) -> None:
     for col in range(1, ncols + 1):
         cell = ws.cell(row=row, column=col)
         cell.font = Font(bold=True)
@@ -490,7 +495,7 @@ def _style_header(ws, row: int, ncols: int) -> None:
         cell.alignment = Alignment(horizontal="center")
 
 
-def _set_widths(ws, header: Sequence[str]) -> None:
+def _set_widths(ws: Worksheet, header: Sequence[str]) -> None:
     for col, name in enumerate(header, start=1):
         ws.column_dimensions[get_column_letter(col)].width = WIDE_COLUMN_WIDTH if name in WIDE_HEADERS else COLUMN_WIDTH
 

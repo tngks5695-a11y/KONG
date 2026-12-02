@@ -477,6 +477,8 @@ DEFAULT_MAX_CREDITS: Final[float] = 18
 #: 국립공주대학교 2026학년도 2학기 수강신청 안내문 '6. 유의 사항' 학점 규정(화면 경고용).
 REG_MIN_CREDITS: Final[float] = 10  # 최저 신청 학점
 REG_MIN_CREDITS_SENIOR: Final[float] = 3  # 4학년 이상(건축학과 5학년 이상)
+#: 최저 신청 학점이 REG_MIN_CREDITS_SENIOR로 줄어드는 학년(이 학년 이상).
+SENIOR_GRADE: Final[int] = 4
 REG_MAX_CREDITS: Final[float] = 18  # 기준학점: 졸업 120~140학점 학과
 REG_MAX_CREDITS_160: Final[float] = 20  # 졸업 160학점 학과
 REG_CARRYOVER_MAX: Final[float] = 3  # 학점이월: 직전 학기 미사용분 최대 3학점
@@ -670,6 +672,10 @@ GRADUATION_AREAS: Final[tuple[str, ...]] = (
     "기초교양필수", "기초교양선택", "균형교양", "소양교양필수", "소양교양선택", "교양기타",
     "전공필수", "전공선택", "전공기초", "콜라주", "전공핵심", "전공심화", "교직", "일반선택", "공유대학",
 )
+#: 이 학년도 입학자부터 교양 영역을 '교육과정구분·교양영역'으로 가린다(그 전은 21~24학년도 구분).
+GENERAL_AREA_RULE_YEAR: Final[int] = 2025
+#: 졸업 요건 값을 직접 고칠 때 받는 최대 학점(그 밖은 버림).
+REQUIREMENT_VALUE_MAX: Final[int] = 300
 #: 교양 총 이수학점 기준을 넘긴 학점은 일반선택으로 이만큼까지만 인정(학사운영규정 제31조 제3항, 편람 공통 p9).
 GENERAL_EXCESS_TO_ELECTIVE: Final[float] = 3.0
 #: 2025학년도 입학자부터 기초교양필수로 보는 교양영역(편람 공통 p9: 사고와표현·디지털리터러시·자기설계).

@@ -81,7 +81,7 @@ def course_to_dict(course: Course) -> dict[str, Any]:
 
 
 def _slot(item: object) -> Slot:
-    if not isinstance(item, (list, tuple)) or len(item) != 2:
+    if not isinstance(item, (list, tuple)) or len(item) != len(("요일", "교시")):
         raise ValueError(f"수업 칸 형식이 잘못됐습니다: {item!r}")
     day, period = item
     if isinstance(day, bool) or isinstance(period, bool) or not isinstance(day, int) or not isinstance(period, int):

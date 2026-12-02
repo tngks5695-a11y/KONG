@@ -184,8 +184,9 @@ class UserDataStore:
         values = stored.get(key) if isinstance(stored, dict) else None
         result = {}
         for area, value in (values or {}).items():
-            if (isinstance(area, str) and isinstance(value, list) and len(value) == 2
-                    and all(v is None or (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 300) for v in value)):
+            if (isinstance(area, str) and isinstance(value, list) and len(value) == len(("최소", "최대"))
+                    and all(v is None or (isinstance(v, int) and not isinstance(v, bool)
+                                          and 0 <= v <= config.REQUIREMENT_VALUE_MAX) for v in value)):
                 result[area] = value
         return result
 

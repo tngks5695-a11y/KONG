@@ -252,7 +252,7 @@ def _synonym_index(
 def _spanned_names(text: str, width: int) -> list[str]:
     """가로로 ``width``칸 합쳐진 헤더의 컬럼명들. "강의시간(강의실)" 2칸 → ["강의시간", "강의실"]."""
     match = _SPANNED_HEADER.match(text)
-    if width == 2 and match:
+    if width == len(("outer", "inner")) and match:
         return [match.group("outer").strip(), match.group("inner").strip()]
     return [text] * width
 

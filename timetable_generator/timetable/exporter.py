@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Sequence
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import Cell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
@@ -91,7 +92,7 @@ def _sheet_names(labels: Sequence[str]) -> list[str]:
     return names
 
 
-def _cell(ws: Worksheet, row: int, column: int, value: object):
+def _cell(ws: Worksheet, row: int, column: int, value: object) -> Cell:
     """셀에 값을 쓴다. '='로 시작하는 글자는 수식이 아니라 글자로 저장한다(공유받은 과목명 등)."""
     cell = ws.cell(row=row, column=column, value=value)
     if isinstance(value, str) and value.startswith("="):
@@ -201,7 +202,8 @@ def _write_combination_sheet(
             _write_row(ws, row, (label, pick, ", ".join(c.name for c in options)))
     for offset, width in enumerate(LIST_COLUMN_WIDTHS, start=1):
         letter = get_column_letter(offset)
-        ws.column_dimensions[letter].width = max(width, DAY_COLUMN_WIDTH if 1 < offset <= 8 else width)
+        is_day_column = 1 < offset <= 1 + len(config.DAYS)  # 1열은 교시, 그 뒤로 요일
+        ws.column_dimensions[letter].width = max(width, DAY_COLUMN_WIDTH if is_day_column else width)
     ws.column_dimensions["A"].width = PERIOD_COLUMN_WIDTH
     ws.freeze_panes = ws.cell(row=4, column=2)
     _ = list_top

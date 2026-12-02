@@ -101,7 +101,7 @@ def course_filter_widgets(
     init_state(f"{prefix}_periods_{sid}", ALL_PERIOD_RANGE)
     init_state(f"{prefix}_credits_{sid}", [], credit_choices)
     init_state(f"{prefix}_online_{sid}", True)
-    a, b, c, d, e = st.columns([3, 2, 2, 3, 2])
+    a, b, c, d, e = st.columns([3, 2, 3, 3, 2])  # 이수구분은 칩 두 개(전공·교양)가 잘리지 않게 조금 넓게
     picked = a.multiselect("전공 과목 학과", depts, key=f"{prefix}_depts_{sid}",
                            help="'시간표 만들기'의 학과를 따라갑니다. 비우면 모든 학과.",
                            **search_kwargs(placeholder="비우면 모든 학과"))

@@ -22,7 +22,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from timetable import config  # noqa: E402
+from timetable import __version__, config  # noqa: E402
 from timetable.app_pages import (  # noqa: E402
     MENU_KEY,
     PAGE_AGENDA,
@@ -51,6 +51,8 @@ from timetable.catalog import (  # noqa: E402
     ROLE_AREAS,
     ROLE_COURSES,
     CatalogData,
+    FileInspection,
+    FileReport,
     SemesterStore,
     default_data_home,
     ensure_demo_semester,
@@ -75,7 +77,7 @@ from timetable.profile import (  # noqa: E402
     offered_for_requirement,
 )
 from timetable.scorer import ScoreOptions, Scorer  # noqa: E402
-from timetable.solver import SolverOptions, solve  # noqa: E402
+from timetable.solver import Combination, SolverOptions, solve  # noqa: E402
 from timetable.userdata import UserDataStore  # noqa: E402
 from timetable.views import (  # noqa: E402
     alternatives_frame,
@@ -114,6 +116,7 @@ CREDIT_STEP = 0.5
 MAX_TOP_K = 100
 MAX_TIMEOUT = 120
 EXPORT_DEFAULT_COUNT = 5
+GUIDE_DEPTS_SHOWN = 2  # 단계 안내에 이름을 보여 줄 학과 수(나머지는 '외 n개')
 
 
 @st.cache_resource(show_spinner=False)
@@ -196,7 +199,7 @@ def upload_section(store: SemesterStore, current: str | None, expanded: bool) ->
             st.rerun()
 
 
-def describe_inspection(inspection, data: bytes, filename: str) -> None:  # noqa: ARG001
+def describe_inspection(inspection: FileInspection, data: bytes, filename: str) -> None:  # noqa: ARG001
     """올린 파일을 읽어 본 결과를 보여 준다. 매핑을 못 찾았으면 직접 고르게 한다."""
     if inspection.role == ROLE_COURSES:
         result = inspection.result
@@ -262,7 +265,7 @@ def files_section(store: SemesterStore, root: str, semester_id: str) -> None:
                 st.rerun()
 
 
-def mapping_editor(store: SemesterStore, semester_id: str, report) -> None:
+def mapping_editor(store: SemesterStore, semester_id: str, report: FileReport) -> None:
     """자동 매핑 결과를 보여 주고 고칠 수 있게 한다."""
     mapping = report.mapping
     with st.popover("컬럼 매핑 보기·수정"):
@@ -673,7 +676,7 @@ def show_rank(rank: int) -> None:
     st.session_state[RANK_KEY] = rank
 
 
-def _days_text(combo) -> str:
+def _days_text(combo: Combination) -> str:
     days = sorted({d for c in combo.courses for d, _ in c.slots})
     free = [config.DAYS[d] for d in WEEKDAYS[: config.GRID_BASE_DAYS] if d not in days]
     return f"등교 {len(days)}일" + (f" · 공강 {''.join(free)}" if free else "")
@@ -804,7 +807,8 @@ def start_guide(values: dict) -> bool:
     """만드는 순서와 지금 조건 요약, 본문 '시간표 만들기' 버튼(휴대폰에서는 사이드바가 접혀 있어서). 반환: 눌렀는지."""
     departments = values["departments"]
     if departments:
-        dept_text = ", ".join(departments[:2]) + (f" 외 {len(departments) - 2}개" if len(departments) > 2 else "")
+        shown = departments[:GUIDE_DEPTS_SHOWN]
+        dept_text = ", ".join(shown) + (f" 외 {len(departments) - len(shown)}개" if len(departments) > len(shown) else "")
     else:
         dept_text = "모든 학과(왼쪽에서 고르세요)"
     grade_text = ", ".join(str(g) for g in values["grades"]) + "학년" if values["grades"] else "모든 학년"
@@ -857,6 +861,7 @@ def main() -> None:
             "왼쪽에서 **개설강좌 파일**을 올리세요. 학교 포털 엑셀, 학과 시간표(Word·한글 표), 교양 편성표를 "
             "함께 올릴 수 있고 학기별로 보관됩니다."
         )
+        st.sidebar.caption(f"수강신청 시간표 자동 생성기 {__version__}")
         return
 
     if page == PAGE_GENERATOR:
@@ -873,6 +878,7 @@ def main() -> None:
         graduation_page(ctx)
     elif page == PAGE_DATA:
         data_page(ctx)
+    st.sidebar.caption(f"수강신청 시간표 자동 생성기 {__version__}")
 
 
 main()

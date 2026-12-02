@@ -331,7 +331,7 @@ def _general_by_name() -> dict[str, GeneralCourse]:
 
 def general_area(course: GeneralCourse, admission_year: int) -> str:
     """교양 과목의 졸업 요건 영역(입학년도 기준)."""
-    if admission_year >= 2025:
+    if admission_year >= config.GENERAL_AREA_RULE_YEAR:
         if course.curriculum.startswith("기초교양"):
             return "기초교양필수" if course.area in config.BASIC_REQUIRED_AREAS else "기초교양선택"
         if course.curriculum.startswith("균형교양"):

@@ -8,7 +8,7 @@ import re
 import zlib
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any, Callable, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 import pandas as pd
 import streamlit as st
@@ -81,6 +81,10 @@ from timetable.views import (
     timetable_warnings,
 )
 from timetable.widgets import course_filter_widgets, init_state, search_kwargs, selection_default_kwargs
+
+if TYPE_CHECKING:  # 졸업 요건 모듈은 그 메뉴를 열 때만 읽는다(타입 표시에만 씀)
+    from timetable.curriculum import AuditResult, Curriculum, CurriculumCourse, Requirement
+    from timetable.profile import MyInfo
 
 MENU_KEY = "menu"
 PAGE_GENERATOR = "시간표 만들기"
@@ -961,14 +965,17 @@ def _gpa_sources(ctx: AppContext) -> dict[str, list[Course]]:
 # ---------------------------------------------------------------------------
 
 
-def _curriculum_table(ctx: AppContext, curriculum, records: list[GradeRecord], result, catalog_by_code: dict) -> None:
+def _curriculum_table(
+    ctx: AppContext, curriculum: Curriculum, records: list[GradeRecord], result: AuditResult,
+    catalog_by_code: dict[str, Course],
+) -> None:
     """교육과정표(들음 표시). 들은 과목을 체크하고 학기·성적을 골라 학점 계산기 기록으로 넣는다."""
     from timetable.curriculum import AREA_LABELS, norm_name, records_for_courses
 
     taken_codes = {r.code for r, _ in result.assigned if r.code}
     taken_names = {norm_name(r.name) for r, _ in result.assigned if r.name}
 
-    def taken(course) -> bool:  # 'A Ⅰ or Ⅱ'처럼 고를 수 있는 이름도 맞춘다
+    def taken(course: CurriculumCourse) -> bool:  # 'A Ⅰ or Ⅱ'처럼 고를 수 있는 이름도 맞춘다
         return bool(course.code and course.code in taken_codes) or bool(taken_names & set(course.alternatives))
 
     ordered = sorted(curriculum.courses, key=lambda c: (c.year or 9, c.term or 9, c.area))
@@ -1008,7 +1015,7 @@ def require_offered(sid: str, codes: list[str]) -> None:
     st.session_state["toast"] = f"미이수 필수 과목 {len(codes)}개를 '반드시 넣을 과목'에 넣었습니다."
 
 
-def _choose_requirement(ctx: AppContext):
+def _choose_requirement(ctx: AppContext) -> Requirement:
     """입학년도·학과(전공)·구분 고르기. 처음 값은 저장한 졸업 요건 → 내 정보의 입학년도·'시간표 만들기' 학과 순."""
     from timetable.curriculum import find_requirement, requirement_years, requirements_for
     from timetable.profile import requirement_names_for
@@ -1043,7 +1050,7 @@ def _choose_requirement(ctx: AppContext):
     return requirement
 
 
-def _sync_admission_year(ctx: AppContext, info, year: int) -> None:
+def _sync_admission_year(ctx: AppContext, info: MyInfo, year: int) -> None:
     """졸업 요건에서 바꾼 입학년도를 내 정보와 '시간표 만들기'의 입학년도·학년 칸에 반영한다."""
     from dataclasses import replace
 
@@ -1156,8 +1163,8 @@ def graduation_page(ctx: AppContext) -> None:
             {"영역": key, "최소": value[0], "최대": value[1]} for key, value in requirement.values.items()
         ], columns=["영역", "최소", "최대"])
         edited = st.data_editor(frame, hide_index=True, disabled=["영역"], key=f"grad_values_{base.key}",
-                                column_config={"최소": st.column_config.NumberColumn(min_value=0, max_value=300, step=1),
-                                               "최대": st.column_config.NumberColumn(min_value=0, max_value=300, step=1,
+                                column_config={"최소": st.column_config.NumberColumn(min_value=0, max_value=config.REQUIREMENT_VALUE_MAX, step=1),
+                                               "최대": st.column_config.NumberColumn(min_value=0, max_value=config.REQUIREMENT_VALUE_MAX, step=1,
                                                                                      help="비우면 '이상'")})
         a, b = st.columns(2)
         if a.button("고친 값 저장", key="grad_save_overrides"):
