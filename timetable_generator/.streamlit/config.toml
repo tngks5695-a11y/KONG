@@ -1,0 +1,9 @@
+# Streamlit 설정: 이 폴더(timetable_generator)에서 실행할 때 적용됩니다(run_app.bat·run_app.sh도 여기서 실행).
+
+[browser]
+# 사용 통계를 Streamlit 쪽으로 보내지 않습니다(Streamlit 기본값은 보냄).
+gatherUsageStats = false
+
+[client]
+# 오른쪽 위의 'Deploy' 버튼과 개발자용 메뉴를 숨깁니다(내 컴퓨터에서 쓰는 앱이라 필요 없음).
+toolbarMode = "viewer"

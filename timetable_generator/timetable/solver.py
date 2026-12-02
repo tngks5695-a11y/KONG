@@ -212,6 +212,20 @@ class _SearchTimeout(Exception):
     """탐색 시간 제한 초과(내부용)."""
 
 
+@dataclass(frozen=True)
+class SearchProgress:
+    """탐색 중간 상황(화면 진행 표시용). solve(progress=...)에 config.SOLVER_PROGRESS_INTERVAL_SEC마다 넘긴다."""
+
+    elapsed_sec: float
+    nodes: int
+    solutions: int
+    best_score: float | None  # 지금까지 찾은 가장 좋은 점수(아직 없으면 None)
+    phase: int  # 몇 번째 탐색 단계인지(1부터)
+
+
+ProgressFn = Callable[[SearchProgress], None]
+
+
 @dataclass
 class _Stats:
     """단계를 넘어 누적하는 탐색 통계."""
@@ -236,6 +250,7 @@ class _TopK:
         self.best: dict[frozenset[str], tuple] = {}
         self.sequence = itertools.count()
         self.threshold = -math.inf
+        self.top_score = -math.inf  # 지금까지 제시된 가장 높은 점수(진행 표시용)
         self.dedup = False
         self.keys: set[frozenset[tuple[str, str]]] = set()
 
@@ -251,6 +266,8 @@ class _TopK:
 
     def offer(self, score: float, chosen: Sequence[Course], mask: int = 0) -> None:
         """조합 하나를 상위 K개 후보로 제시한다. ``mask``는 조합의 수업 칸(묶기 키에 씀)."""
+        if score > self.top_score:
+            self.top_score = score
         order = -next(self.sequence)
         if self.merge:
             self._offer_merge(score, order, chosen, mask)
@@ -469,8 +486,15 @@ def _search(
     top: _TopK,
     stats: _Stats,
     deadline: float | None,
+    progress: ProgressFn | None = None,
+    start: float = 0.0,
+    phase: int = 1,
 ) -> bool:
-    """정해진 그룹 순서로 한 번 탐색한다. 끝까지 돌면 True, 시간 제한에 걸리면 False."""
+    """정해진 그룹 순서로 한 번 탐색한다. 끝까지 돌면 True, 시간 제한에 걸리면 False.
+
+    progress를 주면 config.SOLVER_PROGRESS_INTERVAL_SEC마다 진행 상황(시작 ``start``부터 지난 시간,
+    단계를 합친 노드·조합 수, 지금 1위 점수)을 넘긴다.
+    """
     n = len(ordered)
     n_required = sum(1 for g in ordered if g.required)
 
@@ -527,9 +551,16 @@ def _search(
     within_other, within_general, next_within = _within_day_tables(sections) if p_score else ([], [], [])
     check_mask = config.SOLVER_TIME_CHECK_MASK
     offer = top.offer
+    watch = deadline is not None or progress is not None  # 시각을 볼 일이 있을 때만 perf_counter를 부른다
+    next_report = [time.perf_counter() + config.SOLVER_PROGRESS_INTERVAL_SEC]
 
     chosen: list[Course] = []
     nodes = solutions = score_pruned = 0
+
+    def report(now: float) -> None:
+        next_report[0] = now + config.SOLVER_PROGRESS_INTERVAL_SEC
+        best = top.top_score if top.top_score != -math.inf else None
+        progress(SearchProgress(now - start, stats.nodes + nodes, stats.solutions + solutions, best, phase))  # type: ignore[misc]
 
     def leaf(
         mask: int, cr: float, major: float, general: float, count: int, online: int, feat: int,
@@ -560,8 +591,12 @@ def _search(
     ) -> None:
         nonlocal nodes, score_pruned
         nodes += 1
-        if deadline is not None and not nodes & check_mask and time.perf_counter() > deadline:
-            raise _SearchTimeout
+        if watch and not nodes & check_mask:
+            now = time.perf_counter()
+            if deadline is not None and now > deadline:
+                raise _SearchTimeout
+            if progress is not None and now >= next_report[0]:
+                report(now)
         if p_lower:
             rest = suf_other[i] + min(suf_general[i], max_gen - general) if cap_general else suf_total[i]
             if has_max_n:
@@ -634,6 +669,7 @@ def solve(
     options: SolverOptions = SolverOptions(),
     score_fn: ScoreFn | None = None,
     scorer: Scorer | None = None,
+    progress: ProgressFn | None = None,
 ) -> SolveResult:
     """조건을 모두 만족하는 조합을 찾아 점수 상위 K개를 돌려준다.
 
@@ -643,6 +679,7 @@ def solve(
         score_fn: 조합(강좌 목록) → 점수. 높을수록 좋다. scorer가 있으면 무시.
         scorer: 선호도 점수(scorer.Scorer). 점수 상한 가지치기와 항목별 점수가 켜진다.
             score_fn과 scorer가 모두 없으면 점수는 총학점.
+        progress: 진행 상황을 받을 함수(화면 진행 표시). 탐색이 짧으면 한 번도 불리지 않을 수 있다.
     """
     options.validate()
     start = time.perf_counter()
@@ -667,7 +704,7 @@ def solve(
                 if index:
                     top.enable_dedup()
                 ordered = order_groups(groups, options.group_order, majors_first)
-                if _search(ordered, options, scorer, score_fn, top, stats, phase_deadline):
+                if _search(ordered, options, scorer, score_fn, top, stats, phase_deadline, progress, start, phases):
                     timed_out = False
                     break
                 timed_out = True

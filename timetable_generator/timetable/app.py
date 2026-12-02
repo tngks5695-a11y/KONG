@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import json
 import sys
+from typing import Callable, Iterable, Mapping
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -77,7 +79,7 @@ from timetable.profile import (  # noqa: E402
     offered_for_requirement,
 )
 from timetable.scorer import ScoreOptions, Scorer  # noqa: E402
-from timetable.solver import Combination, SolverOptions, solve  # noqa: E402
+from timetable.solver import Combination, SearchProgress, SolverOptions, solve  # noqa: E402
 from timetable.userdata import UserDataStore  # noqa: E402
 from timetable.views import (  # noqa: E402
     alternatives_frame,
@@ -115,6 +117,11 @@ WEIGHT_STEP = 0.5
 CREDIT_STEP = 0.5
 MAX_TOP_K = 100
 MAX_TIMEOUT = 120
+CREDIT_FIELD_MAX = 24.0  # 전공 최소 학점·교양 최대 학점 칸의 최댓값
+MAX_ONLINE_LIMIT = 10  # '원격·시간 없는 강좌 최대 수' 칸의 최댓값
+MAX_COURSES_LIMIT = 12  # '최대 과목 수' 칸의 최댓값
+MAX_RUN_LIMIT = 8  # '허용 연속 교시 N' 칸의 최댓값
+CAMPUS_MODES = ("자동", "직접 선택")
 EXPORT_DEFAULT_COUNT = 5
 GUIDE_DEPTS_SHOWN = 2  # 단계 안내에 이름을 보여 줄 학과 수(나머지는 '외 n개')
 
@@ -310,6 +317,119 @@ def condition_defaults() -> dict:
     return defaults
 
 
+# ---------------------------------------------------------------------------
+# 조건 저장: 새로고침하거나 앱을 다시 열어도 그대로(학과·학년·입학년도는 내 정보로 따로 저장)
+# ---------------------------------------------------------------------------
+
+#: 학기마다 저장하는 과목 목록 칸(반드시 넣을·뺄·이미 들은 과목) 키 앞부분.
+SAVED_LIST_PREFIXES = ("req", "exc", "done")
+
+
+def _number(low: float, high: float, integral: bool = False) -> Callable[[object], bool]:
+    """low~high 사이 숫자인지(참·거짓은 숫자로 보지 않음, integral이면 정수만)."""
+    def check(value: object) -> bool:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+            return False
+        return not integral or float(value).is_integer()
+    return check
+
+
+def _members(options: Iterable[object]) -> Callable[[object], bool]:
+    """options 안의 값만 든 목록인지."""
+    allowed = set(options)
+    return lambda value: isinstance(value, list) and all(isinstance(v, (int, str)) and v in allowed for v in value)
+
+
+def _one_of(options: Iterable[str]) -> Callable[[object], bool]:
+    """options 중 하나인지."""
+    allowed = set(options)
+    return lambda value: isinstance(value, str) and value in allowed
+
+
+def _is_flag(value: object) -> bool:
+    return isinstance(value, bool)
+
+
+def _is_short_text(value: object) -> bool:
+    return isinstance(value, str) and len(value) <= config.TEXT_FIELD_MAX
+
+
+def _is_credit_range(value: object) -> bool:
+    check = _number(1.0, float(config.REG_MAX_WITH_CARRYOVER))
+    return (isinstance(value, (list, tuple)) and len(value) == len(("최소", "최대"))
+            and all(check(v) for v in value) and value[0] <= value[1])
+
+
+def saved_condition_rules() -> dict[str, Callable[[object], bool]]:
+    """다시 열어도 남겨 둘 조건과 저장값 검사. 저장 파일을 고쳐도 위젯이 받는 범위 밖 값은 버린다.
+
+    학과·학년·입학년도는 내 정보(profile)로 따로 저장하고, 결과 찾기 글자는 남기지 않는다.
+    """
+    rules: dict[str, Callable[[object], bool]] = {
+        "credits": _is_credit_range, "min_major": _number(0.0, CREDIT_FIELD_MAX), "free_days": _members(WEEKDAYS),
+        "avoid": _members(ALL_PERIODS), "blocked_text": _is_short_text, "campus_mode": _one_of(CAMPUS_MODES),
+        "night": _one_of(NIGHT_MODES), "inc_general": _is_flag, "inc_other": _is_flag, "inc_remote": _is_flag,
+        "inc_notime": _is_flag, "max_online": _number(0, MAX_ONLINE_LIMIT, integral=True),
+        "max_general": _number(0.0, CREDIT_FIELD_MAX), "max_courses": _number(0, MAX_COURSES_LIMIT, integral=True),
+        "cons_mode": _one_of(CONSECUTIVE_MODES), "max_run": _number(1, MAX_RUN_LIMIT, integral=True),
+        "lunch": _members(ALL_PERIODS), "early": _members(ALL_PERIODS), "top_k": _number(1, MAX_TOP_K, integral=True),
+        "timeout": _number(1, MAX_TIMEOUT, integral=True), "merge": _one_of(MERGE_MODES),
+    }
+    rules.update({f"w_{key}": _number(0.0, WEIGHT_MAX) for key in config.SCORE_KEYS})
+    return rules
+
+
+def _as_widget_value(value: object, default: object) -> object:
+    """저장값(JSON)을 위젯이 쓰는 형식으로: 학점 범위는 실수 튜플, 숫자는 기본값과 같은 정수·실수."""
+    if isinstance(default, tuple):
+        return tuple(float(v) for v in value)  # type: ignore[union-attr]
+    if isinstance(default, bool) or not isinstance(default, (int, float)):
+        return list(value) if isinstance(value, list) else value
+    return float(value) if isinstance(default, float) else int(value)  # type: ignore[arg-type]
+
+
+def restore_conditions(saved: Mapping[str, object], sid: str) -> None:
+    """(세션 처음) 저장해 둔 조건과 이 학기 과목 목록을 위젯 값으로 채운다. 검사에 맞지 않는 값은 버린다."""
+    defaults = condition_defaults()
+    values = saved.get("values")
+    if isinstance(values, dict):
+        for key, rule in saved_condition_rules().items():
+            if key not in st.session_state and key in values and rule(values[key]):
+                st.session_state[key] = _as_widget_value(values[key], defaults[key])
+    semesters = saved.get("semesters")
+    lists = semesters.get(sid) if isinstance(semesters, dict) else None
+    if isinstance(lists, dict):
+        for prefix in SAVED_LIST_PREFIXES:
+            codes = lists.get(prefix)
+            key = f"{prefix}_{sid}"
+            if key not in st.session_state and isinstance(codes, list) and all(isinstance(c, str) for c in codes):
+                st.session_state[key] = codes[: config.SAVED_CODES_MAX]  # 지금 학기에 없는 과목은 init_state가 거른다
+
+
+def remember_all_conditions(userdata: UserDataStore, saved: Mapping[str, object], sid: str) -> None:
+    """지금 조건이 저장한 것과 다르면 저장한다(바뀐 때만 파일을 쓴다)."""
+    values = {key: list(st.session_state[key]) if isinstance(st.session_state[key], tuple) else st.session_state[key]
+              for key in saved_condition_rules() if key in st.session_state}
+    semesters = dict(saved.get("semesters") or {}) if isinstance(saved.get("semesters"), dict) else {}
+    semesters[sid] = {prefix: list(st.session_state.get(f"{prefix}_{sid}") or []) for prefix in SAVED_LIST_PREFIXES}
+    updated = {"values": values, "semesters": semesters}
+    if updated != saved:
+        userdata.set_conditions(updated)
+
+
+def reset_conditions(userdata: UserDataStore, sid: str) -> None:
+    """(버튼 콜백) 조건을 기본값으로 되돌리고 저장한 조건도 지운다(학과·학년·입학년도는 그대로)."""
+    defaults = condition_defaults()
+    for key in saved_condition_rules():
+        st.session_state[key] = defaults[key]
+    for prefix in SAVED_LIST_PREFIXES:
+        st.session_state[f"{prefix}_{sid}"] = []
+    for key in [k for k in st.session_state if str(k).startswith(f"pin_{sid}_")]:
+        del st.session_state[key]
+    userdata.set_conditions({})
+    st.session_state["toast"] = "조건을 기본값으로 되돌렸습니다(학과·학년·입학년도는 그대로)."
+
+
 #: 학기마다 따로 두는 조건 위젯 키 앞부분(뒤에 학기 id).
 SEMESTER_KEY_PREFIXES = ("dept_", "req_", "pin_", "exc_", "done_", "camp_", "areas_")
 #: 메뉴를 옮겨도 남겨 둘 표 칸 키 앞부분: 내 시간표 '넣을 수 있는 과목'(add)·시간표 만들기 '개설강좌 표'(cat)의
@@ -392,6 +512,8 @@ def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore
         st.session_state["admission_year"] = info.admission_year
     if "grades" not in st.session_state:
         st.session_state["grades"] = default_grades(info, sid, max_grade_of(courses, st.session_state[f"dept_{sid}"]))
+    saved = userdata.conditions()
+    restore_conditions(saved, sid)
     for key, default in condition_defaults().items():
         init_state(key, default)
     st.sidebar.header("2. 내 조건")
@@ -406,6 +528,7 @@ def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore
         "입학년도", years, format_func=lambda y: "선택 안 함" if y is None else f"{y}년", key="admission_year",
         on_change=on_admission_change, args=(userdata, sid, max_grade),
         help="고르면 이번 학기 학년을 맞춰 주고 다음에 열 때도 기억합니다.",
+        **search_kwargs("selectbox", placeholder="선택 안 함"),  # 고르지 않았을 때 영어 'Choose an option' 대신
     )
     values["grades"] = st.sidebar.multiselect(
         "학년", GRADE_CHOICES, key="grades", help="전공 과목의 대상학년(교양은 학년과 상관없음).",
@@ -421,7 +544,7 @@ def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore
     )
     for warning in credit_warnings(*values["credits"], values["grades"]):
         st.sidebar.warning(warning)
-    values["min_major"] = st.sidebar.number_input("전공 최소 학점", 0.0, 24.0, step=CREDIT_STEP, key="min_major")
+    values["min_major"] = st.sidebar.number_input("전공 최소 학점", 0.0, CREDIT_FIELD_MAX, step=CREDIT_STEP, key="min_major")
     values["free_days"] = st.sidebar.multiselect(
         "공강 요일", WEEKDAYS, format_func=lambda d: config.DAYS[d], key="free_days", **search_kwargs(placeholder="없음"),
     )
@@ -462,7 +585,7 @@ def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore
 
     with st.sidebar.expander("후보 범위 (캠퍼스·야간·교양 등)"):
         campuses = sorted({c.campus for c in courses if c.campus})
-        values["campus_auto"] = st.radio("캠퍼스", ["자동", "직접 선택"], horizontal=True, key="campus_mode") == "자동"
+        values["campus_auto"] = st.radio("캠퍼스", list(CAMPUS_MODES), horizontal=True, key="campus_mode") == CAMPUS_MODES[0]
         if values["campus_auto"]:
             values["campuses"] = []
         else:
@@ -475,9 +598,11 @@ def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore
         values["include_other"] = st.checkbox("일반선택·교직 등 포함", key="inc_other")
         values["include_remote"] = st.checkbox("원격 강좌 포함", key="inc_remote")
         values["include_no_time"] = st.checkbox("시간 없음·미정 강좌 포함", key="inc_notime")
-        values["max_online"] = st.number_input("원격·시간 없는 강좌 최대 수", 0, 10, key="max_online")
-        values["max_general"] = st.number_input("교양 최대 학점 (0이면 제한 없음)", 0.0, 24.0, step=CREDIT_STEP, key="max_general")
-        values["max_courses"] = st.number_input("최대 과목 수 (0이면 제한 없음)", 0, 12, key="max_courses")
+        values["max_online"] = st.number_input("원격·시간 없는 강좌 최대 수", 0, MAX_ONLINE_LIMIT, key="max_online")
+        values["max_general"] = st.number_input(
+            "교양 최대 학점 (0이면 제한 없음)", 0.0, CREDIT_FIELD_MAX, step=CREDIT_STEP, key="max_general",
+        )
+        values["max_courses"] = st.number_input("최대 과목 수 (0이면 제한 없음)", 0, MAX_COURSES_LIMIT, key="max_courses")
         areas = sorted(set(data.areas.values()))
         if areas:
             init_state(f"areas_{sid}", [], areas)
@@ -498,7 +623,7 @@ def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore
         values["consecutive_mode"] = st.radio(
             "연강", list(CONSECUTIVE_MODES), format_func=CONSECUTIVE_MODES.get, key="cons_mode"
         )
-        values["max_run"] = st.number_input("허용 연속 교시 N", 1, 8, key="max_run")
+        values["max_run"] = st.number_input("허용 연속 교시 N", 1, MAX_RUN_LIMIT, key="max_run")
         values["lunch"] = st.multiselect(
             "점심시간 교시(하나라도 비면 점심 가능)", ALL_PERIODS, format_func=period_label, key="lunch",
             **search_kwargs(placeholder="없음"),
@@ -512,6 +637,7 @@ def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore
         values["top_k"] = st.number_input("결과 개수", 1, MAX_TOP_K, key="top_k")
         values["timeout"] = st.number_input("탐색 시간 제한(초)", 1, MAX_TIMEOUT, key="timeout")
         values["merge"] = st.radio("결과 묶기", list(MERGE_MODES), format_func=MERGE_MODES.get, key="merge")
+    remember_all_conditions(userdata, saved, sid)
     return values
 
 
@@ -598,10 +724,15 @@ def results_tab(data: CatalogData, search: dict, root: str, palette: tuple[str, 
     st.caption(f"결과 {len(result.combinations)}개 · {status} · 탐색 {result.elapsed_sec:.1f}초 · "
                f"후보 과목 {len(filtered.groups)}개(분반 {filtered.section_count}개)")
     if result.timed_out:
-        st.caption(
-            "탐색 시간 제한에 걸려 그때까지 찾은 결과를 보여 줍니다. 끝까지 찾으려면 왼쪽 "
-            "'4. 결과 설정 → 탐색 시간 제한(초)'을 늘리세요."
+        limit = float(search.get("timeout", 0) or 0)
+        longer = extended_timeout(limit) if limit else 0.0
+        left, right = st.columns([3, 1])
+        left.caption(
+            f"탐색 시간 제한({limit:.0f}초)에 걸려 그때까지 찾은 결과입니다. 더 좋은 시간표가 있을 수 있으니 "
+            "**더 오래 찾기**를 눌러 보세요(지금 조건으로 다시 찾음)."
         )
+        if longer > limit:
+            right.button(f"더 오래 찾기 (최대 {longer:.0f}초)", key="search_longer", on_click=request_longer_search)
     for problem in filtered.problems + result.problems:
         st.warning(problem)
     with st.expander("탐색 정보 · 후보 과목 (평가한 조합, 제외 사유)"):
@@ -772,20 +903,29 @@ def generator_page(ctx: AppContext, root: str) -> None:
     semester = ctx.semester
     values = conditions_section(data, courses, ctx.userdata)
     run_side = st.sidebar.button("시간표 만들기", type="primary")
+    st.sidebar.button("조건 초기화", key="reset_conditions", on_click=reset_conditions, args=(ctx.userdata, semester.id),
+                      help="학과·학년·입학년도를 뺀 조건(학점·공강·비울 시간·과목 지정·선호도 등)을 기본값으로 되돌립니다. "
+                           "조건은 자동으로 저장되어 다시 열어도 그대로입니다.")
     run_main = start_guide(values)
-    if run_side or run_main:
+    run_more = st.session_state.pop(EXTEND_KEY, False)  # 결과 화면의 '더 오래 찾기'
+    if run_side or run_main or run_more:
+        timeout = extended_timeout(float(values["timeout"])) if run_more else float(values["timeout"])
         try:
             custom = frozenset(c.code for c in ctx.planner.custom_courses)
             filter_options, solver_options, score_options = build_options(values, custom)
-            with st.spinner("시간표를 찾는 중…"):
-                filtered = apply_filters(courses, filter_options)
-                result = solve(filtered.groups, solver_options, scorer=Scorer(score_options))
+            solver_options = replace(solver_options, timeout_sec=timeout)
+            filtered = apply_filters(courses, filter_options)
+            bar = st.progress(0.0, text="시간표를 찾는 중…")
+            result = solve(filtered.groups, solver_options, scorer=Scorer(score_options),
+                           progress=lambda p: show_progress(bar, p, timeout))
+            bar.empty()
             st.session_state[SEARCH_KEY] = {
                 "semester": semester.id,
                 "signature": semester_signature(semester),
                 "values": values_key(values),
                 "filtered": filtered,
                 "result": result,
+                "timeout": timeout,
             }
         except ValueError as error:
             st.error(str(error))
@@ -801,6 +941,26 @@ def generator_page(ctx: AppContext, root: str) -> None:
     if search["values"] != values_key(values):
         st.caption("조건이 바뀌었습니다. 아래 결과는 이전 조건입니다. **시간표 만들기**를 다시 누르세요.")
     results_tab(data, search, root, ctx.palette)
+
+
+EXTEND_KEY = "extend_search"
+
+
+def extended_timeout(current: float) -> float:
+    """'더 오래 찾기'의 시간 제한: 지금 제한의 몇 배와 기본 연장 시간 중 큰 쪽(최대 MAX_TIMEOUT초)."""
+    return float(min(MAX_TIMEOUT, max(config.EXTENDED_TIMEOUT_SEC, current * config.EXTENDED_TIMEOUT_FACTOR)))
+
+
+def request_longer_search() -> None:
+    """(버튼 콜백) 다음 실행에서 더 긴 시간 제한으로 다시 찾게 한다."""
+    st.session_state[EXTEND_KEY] = True
+
+
+def show_progress(bar: DeltaGenerator, progress: SearchProgress, timeout: float) -> None:
+    """탐색 진행 막대: 지난 시간/제한, 찾은 조합 수, 지금 1위 점수."""
+    best = f" · 지금 1위 {progress.best_score:.2f}점" if progress.best_score is not None else ""
+    bar.progress(min(1.0, progress.elapsed_sec / timeout) if timeout else 0.0,
+                 text=f"시간표를 찾는 중… {progress.elapsed_sec:.0f}/{timeout:.0f}초 · 찾은 조합 {progress.solutions:,}개{best}")
 
 
 def start_guide(values: dict) -> bool:

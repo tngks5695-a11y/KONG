@@ -478,3 +478,166 @@ def test_table_time_filters(home: Path) -> None:
     app.checkbox(key=f"cat_online_{sid}").uncheck().run()
     table = next(d for d in app.dataframe if "지정" in d.value.columns).value
     assert len(table) == 4  # 모두 1~3교시
+
+
+# ---------------------------------------------------------------------------
+# 최종 보완: 더 오래 찾기
+# ---------------------------------------------------------------------------
+
+
+def test_longer_search_button(home: Path) -> None:
+    """시간 제한에 걸린 결과에는 '더 오래 찾기'가 있고, 누르면 더 긴 제한으로 다시 찾는다."""
+    from dataclasses import replace
+
+    from timetable import config
+
+    app = run_app()
+    start_demo_search(app)
+    assert app.session_state["search"]["timeout"] == config.DEFAULT_TIMEOUT_SEC
+    assert not any(b.label.startswith("더 오래 찾기") for b in app.button)  # 예시 데이터는 금방 끝남
+    search = dict(app.session_state["search"])
+    search["result"] = replace(search["result"], timed_out=True)  # 시간 제한에 걸린 결과처럼
+    app.session_state["search"] = search
+    app.run()
+    longer = next(b for b in app.button if b.label.startswith("더 오래 찾기"))
+    assert "최대 60초" in longer.label
+    longer.click().run()
+    assert not app.exception
+    assert app.session_state["search"]["timeout"] == config.EXTENDED_TIMEOUT_SEC
+    assert not app.session_state["search"]["result"].timed_out
+
+
+def test_conditions_are_saved_and_reset(home: Path) -> None:
+    """학점 범위·공강 요일·비울 시간·가중치·반드시 넣을 과목은 다시 열어도 그대로, '조건 초기화'로 기본값."""
+    import json
+
+    from timetable import config
+
+    sid = semester_with_first(home)
+    app = run_app()
+    app.sidebar.slider(key="credits").set_value((12.0, 15.0)).run()
+    app.sidebar.multiselect(key="free_days").set_value([4]).run()
+    app.sidebar.text_input(key="blocked_text").set_value("화5-7").run()
+    weight = f"w_{config.SCORE_KEYS[0]}"
+    app.slider(key=weight).set_value(3.0).run()
+    app.multiselect(key=f"req_{sid}").set_value(["A200"]).run()
+    assert not app.exception
+    saved = json.loads((home / "settings.json").read_text(encoding="utf-8"))["conditions"]
+    assert saved["values"]["credits"] == [12.0, 15.0] and saved["semesters"][sid]["req"] == ["A200"]
+
+    again = run_app()  # 새로고침(새 세션)
+    assert again.sidebar.slider(key="credits").value == (12.0, 15.0)
+    assert again.sidebar.multiselect(key="free_days").value == [4]
+    assert again.sidebar.text_input(key="blocked_text").value == "화5-7"
+    assert again.slider(key=weight).value == 3.0
+    assert again.multiselect(key=f"req_{sid}").value == ["A200"]
+
+    again.button(key="reset_conditions").click().run()
+    assert not again.exception
+    assert again.sidebar.slider(key="credits").value == (float(config.DEFAULT_MIN_CREDITS), float(config.DEFAULT_MAX_CREDITS))
+    assert again.sidebar.text_input(key="blocked_text").value == ""
+    assert again.multiselect(key=f"req_{sid}").value == []
+
+
+def test_tampered_saved_conditions_are_ignored(home: Path) -> None:
+    """저장 파일을 고쳐 위젯 범위 밖 값을 넣어도 앱은 멈추지 않고 그 값만 버린다."""
+    import json
+
+    from timetable import config
+
+    sid = semester_with_first(home)
+    home.mkdir(parents=True, exist_ok=True)
+    bad = {"values": {"credits": [30, 10], "top_k": 999, "free_days": [9], "blocked_text": 123, "merge": "아무거나",
+                      "max_run": 2.5, f"w_{config.SCORE_KEYS[0]}": True, "timeout": 20},
+           "semesters": {sid: {"req": ["A100", 7, "없는과목"]}}}
+    (home / "settings.json").write_text(json.dumps({"conditions": bad}, ensure_ascii=False), encoding="utf-8")
+    app = run_app()
+    assert not app.exception
+    assert app.sidebar.slider(key="credits").value == (float(config.DEFAULT_MIN_CREDITS), float(config.DEFAULT_MAX_CREDITS))
+    assert app.number_input(key="top_k").value == config.DEFAULT_TOP_K
+    assert app.number_input(key="timeout").value == 20  # 맞는 값은 그대로
+    assert app.multiselect(key=f"req_{sid}").value == []  # 숫자가 섞인 목록은 통째로 버림
+
+
+# ---------------------------------------------------------------------------
+# 최종 보완: 화면 흐름(그동안 브라우저로만 확인하던 것)
+# ---------------------------------------------------------------------------
+
+DEMO = "예시-mock"  # 예시 학기 id
+
+
+def metric(app, label: str) -> str:
+    return {m.label: m.value for m in app.metric}[label]
+
+
+def test_editor_save_open_undo_delete(home: Path) -> None:
+    """내 시간표: 저장 → 다른 이름으로 저장 → 모두 비우기 → 되돌리기 → 새 시간표 → 열기 → 삭제."""
+    app = run_app()
+    start_demo_search(app)
+    button(app, "이 시간표 편집하기").click().run()
+    total = metric(app, "총 학점")
+    button(app, "저장").click().run()
+    button(app, "다른 이름으로 저장").click().run()
+    assert not app.exception
+    saved = planner_file(home)["timetables"]
+    assert [t["name"] for t in saved] == ["결과 1위", "결과 1위 (2)"]
+    button(app, "모두 비우기").click().run()
+    assert metric(app, "총 학점") == "0"
+    button(app, "되돌리기").click().run()
+    assert metric(app, "총 학점") == total
+    button(app, "새 시간표").click().run()
+    assert metric(app, "총 학점") == "0"
+    app.selectbox(key=f"open_choice_{DEMO}").set_value(saved[1]["id"]).run()
+    button(app, "열기").click().run()
+    assert metric(app, "총 학점") == total and app.session_state[f"draft_{DEMO}"]["name"] == "결과 1위 (2)"
+    app.button(key=f"delete_tt_{DEMO}").click().run()
+    assert not app.exception
+    assert [t["name"] for t in planner_file(home)["timetables"]] == ["결과 1위"]
+
+
+def test_basket_precheck_adds_only_valid(home: Path) -> None:
+    """담은 과목: 같은 과목 다른 분반·시간 겹침은 알려 주고 문제없는 것만 넣는다(표 체크 대신 담은 목록을 직접 채움)."""
+    app = run_app()
+    button(app, "예시 데이터").click().run()
+    app.sidebar.radio(key="menu").set_value("내 시간표").run()
+    app.session_state[f"picks_{DEMO}"] = ["CSE2002|01", "CSE2002|02", "CSE2004|01", "CSE2006|01"]
+    app.run()
+    warnings = " ".join(w.value for w in app.warning)
+    assert "같은 과목의 01반과 겹칩니다" in warnings and "시간이 겹칩니다" in warnings
+    add = next(b for b in app.button if b.label.startswith("문제없는 2개만 추가"))
+    add.click().run()
+    assert not app.exception
+    assert metric(app, "총 학점") == "5"  # 자료구조 3 + 오픈소스SW실습 2
+    assert app.session_state[f"picks_{DEMO}"] == []
+
+
+def test_share_code_import_and_compare(home: Path) -> None:
+    """비교·공강: 공유 코드를 붙여 넣어 불러오고, 깨진 코드는 알려 준다."""
+    from tests.course_factory import MON, block, make_course
+    from timetable.mytable import encode_share
+
+    code = encode_share("친구", "2026학년도 2학기", [make_course("A1", name="자료구조", slots=block(MON, 1, 3))])
+    app = run_app()
+    app.sidebar.radio(key="menu").set_value("비교·공강").run()
+    app.text_area[0].set_value("이건코드가아님!!")
+    button(app, "불러오기").click().run()
+    assert any("공유 코드" in e.value for e in app.error)
+    app.text_area[0].set_value(code)
+    button(app, "불러오기").click().run()
+    assert not app.exception
+    assert "공유 · 친구" in app.multiselect(key="compare_choice").value
+
+
+def test_graduation_year_syncs_to_generator(home: Path) -> None:
+    """졸업 요건에서 입학년도를 바꾸면 내 정보와 시간표 만들기의 입학년도·학년도 같이 바뀐다."""
+    from timetable.userdata import UserDataStore
+
+    semester_with_first(home)
+    UserDataStore(home).set_profile("2023|스마트인프라공학과|단일전공")
+    app = run_app()
+    app.sidebar.radio(key="menu").set_value("졸업 요건").run()
+    app.selectbox(key="grad_year").set_value(2024).run()
+    assert not app.exception
+    assert UserDataStore(home).my_info().admission_year == 2024
+    app.sidebar.radio(key="menu").set_value("시간표 만들기").run()
+    assert app.sidebar.selectbox(key="admission_year").value == 2024

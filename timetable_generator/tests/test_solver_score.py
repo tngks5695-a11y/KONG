@@ -219,3 +219,32 @@ def test_saturday_day_and_night_periods_conflict() -> None:
     combos = {frozenset(c.codes) for c in result.combinations}
     assert combos == {frozenset({"DAY5", "NIGHT11"}), frozenset({"NIGHT10", "NIGHT11"})}
     assert violations([groups[0].sections[0], groups[1].sections[0]], options) != []
+
+
+# ---------------------------------------------------------------------------
+# 진행 상황 알림(화면 진행 막대)
+# ---------------------------------------------------------------------------
+
+
+def test_progress_reports_while_searching(mock50_groups: list[CourseGroup], monkeypatch: pytest.MonkeyPatch) -> None:
+    """탐색 중 진행 상황(지난 시간·조합 수·지금 1위 점수)을 넘기고, 결과는 진행 알림이 없을 때와 같다."""
+    options = SolverOptions(min_credits=15, max_credits=18, min_major_credits=9, top_k=20, timeout_sec=60)
+    scorer = Scorer()
+    expected = solve(mock50_groups, options, scorer=scorer)
+    monkeypatch.setattr(config, "SOLVER_TIME_CHECK_MASK", 0)  # 노드마다 시각 확인
+    monkeypatch.setattr(config, "SOLVER_PROGRESS_INTERVAL_SEC", 0.0)  # 확인할 때마다 알림
+    seen: list[solver.SearchProgress] = []
+    result = solve(mock50_groups, options, scorer=scorer, progress=seen.append)
+    assert [c.score for c in result.combinations] == [c.score for c in expected.combinations]
+    assert seen and seen[-1].nodes <= result.nodes and seen[-1].solutions <= result.solutions
+    assert all(a.elapsed_sec <= b.elapsed_sec and a.nodes <= b.nodes for a, b in zip(seen, seen[1:]))
+    scores = [p.best_score for p in seen if p.best_score is not None]
+    assert scores == sorted(scores) and scores[-1] <= result.combinations[0].score + 1e-9
+    assert {p.phase for p in seen} <= {1, 2}
+
+
+def test_no_progress_without_callback(mock50_groups: list[CourseGroup]) -> None:
+    """진행 알림을 주지 않으면 시간 제한이 없을 때 시각도 보지 않는다(기존과 같은 결과)."""
+    options = SolverOptions(min_credits=15, max_credits=18, min_major_credits=9, top_k=5)
+    assert listing(solve(mock50_groups, options, scorer=Scorer())) == listing(
+        solve(mock50_groups, options, scorer=Scorer(), progress=None))

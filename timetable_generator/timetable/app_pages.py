@@ -386,7 +386,6 @@ def _bump(key: str) -> None:
 def _picks_changed(sid: str, picks: list[str], *, table: bool) -> None:
     """담은 과목을 바꾼다. 표에서 바꾼 것이 아니면 표를 새로 그려 체크 표시를 맞춘다."""
     st.session_state[f"picks_{sid}"] = picks
-    _bump(f"picks_view_ver_{sid}")
     if not table:
         _bump(f"picks_table_ver_{sid}")
 
@@ -431,7 +430,8 @@ def _add_section(ctx: AppContext, draft: dict, courses: list[Course]) -> CourseF
         previous[table_key] = rows
         _picks_changed(sid, picks, table=True)
 
-    view_key = f"picks_view_{sid}_{st.session_state.get(f'picks_view_ver_{sid}', 0)}"
+    # 칸 키에 담은 목록을 넣어, 어디서 바뀌든(표·칩·추가·비우기) 칸을 새로 만들어 예전 칸 값이 목록을 덮지 않게 한다.
+    view_key = f"picks_view_{sid}_{zlib.crc32('|'.join(picks).encode('utf-8'))}"
     kept = st.multiselect(
         "담은 과목", picks, default=picks, format_func=lambda k: course_label(by_key[k]), key=view_key,
         help="표에서 체크한 강좌가 모입니다. × 로 뺄 수 있습니다.",

@@ -157,6 +157,23 @@ class UserDataStore:
         settings["requirement"] = clean_text(key, config.TEXT_FIELD_MAX * 2)
         _write_json(self.root / config.SETTINGS_FILE, settings)
 
+    def conditions(self) -> dict:
+        """저장해 둔 '시간표 만들기' 조건({"values": 조건 값, "semesters": {학기 id: 과목 목록}}).
+
+        값마다 위젯이 받는 범위인지는 화면(app.py)에서 검사한 뒤에 쓴다.
+        """
+        value = self._settings().get("conditions")
+        return value if isinstance(value, dict) else {}
+
+    def set_conditions(self, conditions: dict) -> None:
+        """'시간표 만들기' 조건을 저장한다(빈 사전이면 지운다)."""
+        settings = self._settings()
+        if conditions:
+            settings["conditions"] = conditions
+        else:
+            settings.pop("conditions", None)
+        _write_json(self.root / config.SETTINGS_FILE, settings)
+
     def theme(self) -> str:
         """시간표 색 테마 이름(저장한 것이 없거나 모르는 이름이면 기본)."""
         value = self._settings().get("theme")

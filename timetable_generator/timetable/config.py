@@ -499,6 +499,11 @@ LAYOUT_ALTERNATIVES_KEPT: Final[int] = 40
 OCU_GROUP_CODE: Final[str] = "OCU(타대학)"
 #: 이 노드 수마다 시간 제한을 확인한다(2의 거듭제곱 - 1 마스크).
 SOLVER_TIME_CHECK_MASK: Final[int] = 4095
+#: 탐색 진행 상황을 화면에 알리는 간격(초).
+SOLVER_PROGRESS_INTERVAL_SEC: Final[float] = 0.5
+#: '더 오래 찾기': 시간 제한에 걸렸을 때 다시 찾는 시간(초). 지금 제한의 몇 배와 이 값 중 큰 쪽을 쓴다.
+EXTENDED_TIMEOUT_SEC: Final[float] = 60.0
+EXTENDED_TIMEOUT_FACTOR: Final[float] = 3.0
 #: 한 조합에 넣을 수 있는 '수업 칸 없는 강좌'(원격·시간 없음·미정) 최대 수.
 #: 원격 강좌는 등교 일수·공강 점수를 깎지 않아 점수만으로는 계속 끼어들기 때문에 둔다. None이면 제한 없음.
 DEFAULT_MAX_ONLINE_COURSES: Final[int] = 2
@@ -699,6 +704,8 @@ DEFAULT_PROGRAM_YEARS: Final[int] = 4
 DEPT_NAME_SUFFIXES: Final[tuple[str, ...]] = ("(주)", "(야)")
 #: 저장하는 '내 학과'(개설학과 이름) 최대 개수.
 MY_DEPARTMENTS_MAX: Final[int] = 10
+#: 학기마다 저장해 두는 '반드시 넣을·뺄·이미 들은 과목' 목록 하나의 최대 과목 수.
+SAVED_CODES_MAX: Final[int] = 100
 
 # ---------------------------------------------------------------------------
 # 12. 화면 보완: 휴대폰, 결과 미리보기, 색 테마 (Phase 9)

@@ -293,7 +293,9 @@ def courses_timetable_html(
     head_style = cell_style + "background:#e8eef7;color:#222;font-weight:600;"
     parts = [
         TIMETABLE_NARROW_CSS,
-        f'<table class="tt-grid" style="border-collapse:collapse;width:100%;table-layout:fixed;font-size:{font}px;">',
+        # 표 바탕을 흰색으로 둬서 어두운 화면 모드에서도 빈 칸·과목 칸이 한 장의 시간표처럼 보이게 한다.
+        f'<table class="tt-grid" style="border-collapse:collapse;width:100%;table-layout:fixed;font-size:{font}px;'
+        'background:#fff;color:#111;">',
         f'<tr><th class="tt-period" style="{head_style}width:{58 if compact else 92}px;">교시</th>'
         + "".join(f'<th style="{head_style}">{config.DAYS[d]}</th>' for d in grid_days)
         + "</tr>",
