@@ -660,8 +660,9 @@ COMPARE_RESULT_RANKS: Final[int] = 10
 
 #: 편람에서 뽑은 교육과정 데이터 폴더(프로젝트 data/ 아래).
 CURRICULUM_DIR_NAME: Final[str] = "curriculum"
-#: 학과별 교육과정 파일 이름 형식(입학년도_학과.json). 없으면 2026 편람 과목표로 추정.
-CURRICULUM_FILE_PATTERN: Final[str] = "{year}_{dept}.json"
+#: 입학년도·학과별 교육과정표 모음(키 '<입학년도>|<학과>'). 없는 해는 2026 편람 과목표로 추정.
+#: 파일 이름을 영문으로 둬서 어떤 압축 도구로 풀어도 깨지지 않게 한다.
+CURRICULUM_EXACT_FILE: Final[str] = "department_curricula.json"
 #: 학과 전공과목표가 들어 있는 편람 연도(2026학년도 적용).
 CURRICULUM_BASE_YEAR: Final[int] = 2026
 #: 성적 기록의 '영역' 칸에 고를 수 있는 졸업 요건 영역(빈 값이면 자동 분류).

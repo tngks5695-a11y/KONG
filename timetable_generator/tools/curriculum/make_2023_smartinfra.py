@@ -97,5 +97,9 @@ data = {
     ],
     "courses": courses,
 }
-(root / "2023_스마트인프라공학과.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+bundle_path = root / "department_curricula.json"
+bundle = json.loads(bundle_path.read_text(encoding="utf-8")) if bundle_path.exists() else {
+    "note": "입학년도·학과별 교육과정표(있으면 영역을 정확히 쓴다). 키: '<입학년도>|<학과>'.", "curricula": {}}
+bundle["curricula"][f"{data['year']}|{data['dept']}"] = data
+bundle_path.write_text(json.dumps(bundle, ensure_ascii=False, indent=1), encoding="utf-8")
 print("courses", len(courses), "with code", sum(1 for c in courses if c["code"]), [c["name"] for c in courses if not c["code"]])

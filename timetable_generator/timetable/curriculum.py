@@ -6,7 +6,7 @@
   값은 [최소, 최대]이고 최대가 None이면 '이상'이다. notes는 원문 합계가 맞지 않는 줄 표시.
 - ``courses_2026.json``: 2026학년도 입학자 학과별 전공과목(교과목번호·이수구분·학년-학기·학점·트랙).
 - ``general_courses.json``: 교양 교과목 목록(교양영역, 21~24학년도·17~20학년도 구분).
-- ``<입학년도>_<학과>.json``: 그 해 학과 교육과정표(있으면 영역을 정확히 쓴다. 지금은 2023 스마트인프라공학과).
+- ``department_curricula.json``: 입학년도·학과별 교육과정표(있으면 영역을 정확히 쓴다. 지금은 2023 스마트인프라공학과).
 
 학과 교육과정표가 없는 해는 2026 전공과목표의 이수구분으로 영역을 '추정'하고 화면에 그렇게 알린다.
 """
@@ -201,6 +201,12 @@ def _base_courses() -> dict:
     return json.loads((DATA_DIR / f"courses_{config.CURRICULUM_BASE_YEAR}.json").read_text(encoding="utf-8"))
 
 
+@lru_cache(maxsize=1)
+def _exact_curricula() -> dict:
+    path = DATA_DIR / config.CURRICULUM_EXACT_FILE
+    return json.loads(path.read_text(encoding="utf-8"))["curricula"] if path.exists() else {}
+
+
 def base_departments() -> list[str]:
     """2026 전공과목표가 있는 학과."""
     return list(_base_courses()["departments"])
@@ -222,9 +228,8 @@ def _kind_to_area(kind: str, structure: str) -> str:
 def load_curriculum(requirement: Requirement) -> Curriculum | None:
     """요건에 맞는 교육과정표. 그 해 파일이 있으면 그것을, 없으면 2026 전공과목표로 추정한다."""
     dept = requirement.dept or requirement.name
-    exact_path = DATA_DIR / config.CURRICULUM_FILE_PATTERN.format(year=requirement.year, dept=dept)
-    if exact_path.exists():
-        data = json.loads(exact_path.read_text(encoding="utf-8"))
+    data = _exact_curricula().get(f"{requirement.year}|{dept}")
+    if data is not None:
         courses = tuple(
             CurriculumCourse(c["code"], c["name"], c["kind"], c.get("year"), c.get("term"), c.get("credits"),
                              bool(c.get("required")), c.get("sw", ""), c.get("note", ""))
