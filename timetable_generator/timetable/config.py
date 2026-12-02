@@ -373,6 +373,14 @@ MULTI_ROW_TIME_JOINER: Final[str] = " / "
 MULTI_ROW_ROOM_JOINER: Final[str] = ", "
 MULTI_ROW_PROFESSOR_JOINER: Final[str] = ", "
 
+#: CSV를 열 때 차례로 시도할 글자 인코딩(엑셀 한글 CSV는 보통 CP949).
+CSV_ENCODINGS: Final[tuple[str, ...]] = ("utf-8-sig", "cp949", "euc-kr")
+#: .hwp(한글 바이너리)를 읽을 때 쓰는 선택 도구(pyhwp)의 명령과 시간 제한(초).
+HWP5PROC_COMMAND: Final[str] = "hwp5proc"
+HWP5PROC_TIMEOUT_SEC: Final[int] = 180
+#: 9자리 '과목번호'(예: 200389702)는 앞 7자리가 과목코드, 뒤 2자리가 분반이다(국립공주대 학과 시간표).
+CODE_SECTION_DIGITS_PATTERN: Final[str] = r"^(?P<code>\d{7})(?P<section>\d{2})$"
+
 #: 표준 필드에 매핑되지 않은 컬럼도 행마다 extra 사전으로 보존한다(UI 상세 보기용).
 KEEP_EXTRA_COLUMNS: Final[bool] = True
 
@@ -421,6 +429,31 @@ MOCK_SECTION_WEIGHTS: Final[tuple[float, ...]] = (0.40, 0.35, 0.18, 0.07)
 MOCK_REPEAT_HEADER_EVERY: Final[int] = 100
 
 # ---------------------------------------------------------------------------
+# 4-1. 학기별 데이터 보관함
+# ---------------------------------------------------------------------------
+
+#: 학기별로 올린 파일을 보관하는 폴더. 환경 변수 TIMETABLE_HOME으로 바꿀 수 있다.
+DATA_HOME_ENV: Final[str] = "TIMETABLE_HOME"
+DEFAULT_DATA_HOME_NAME: Final[str] = ".timetable_generator"
+SEMESTERS_DIR: Final[str] = "semesters"
+SEMESTER_META_FILE: Final[str] = "meta.json"
+SEMESTER_FILES_DIR: Final[str] = "files"
+
+#: 파일 이름에서 학기를 알아내는 패턴(앞에서부터). year·term(1/2) 또는 year·season.
+SEMESTER_PATTERNS: Final[tuple[str, ...]] = (
+    r"(?P<year>20\d{2})\s*학년도\s*(?P<term>[12])\s*학기",
+    r"(?P<year>20\d{2})\s*년\s*(?P<term>[12])\s*학기",
+    r"(?P<year>20\d{2})\s*학년도\s*(?P<season>하계|여름|동계|겨울)",
+    r"(?P<year>20\d{2})[-._\s]+(?P<term>[12])(?!\d)",
+)
+SEASON_NAMES: Final[Mapping[str, str]] = MappingProxyType(
+    {"하계": "여름", "여름": "여름", "동계": "겨울", "겨울": "겨울"}
+)
+
+#: 교양 편성표(교과목코드 → 교양영역) 파일을 알아보는 영역 컬럼 동의어.
+AREA_COLUMN_SYNONYMS: Final[tuple[str, ...]] = ("교양영역구분", "교양영역", "영역구분", "영역")
+
+# ---------------------------------------------------------------------------
 # 5. 사전 필터
 # ---------------------------------------------------------------------------
 
@@ -457,6 +490,11 @@ DEFAULT_TOP_K: Final[int] = 50
 DEFAULT_TIMEOUT_SEC: Final[float] = 10.0
 #: 선택 그룹 정렬 기준 기본값(solver.GROUP_ORDERS 중 하나). 노드 수 측정으로 정한다.
 DEFAULT_GROUP_ORDER: Final[str] = "largest_credits"
+#: 시간표 모양이 같은 조합 묶기: 교양 대안을 셀 최대 개수와 결과에 담아 둘 개수.
+LAYOUT_ALTERNATIVES_LIMIT: Final[int] = 500
+LAYOUT_ALTERNATIVES_KEPT: Final[int] = 40
+#: OCU("(타)") 과목을 한 그룹으로 묶을 때의 그룹 코드(한 조합에 1과목 = 3학점까지).
+OCU_GROUP_CODE: Final[str] = "OCU(타대학)"
 #: 이 노드 수마다 시간 제한을 확인한다(2의 거듭제곱 - 1 마스크).
 SOLVER_TIME_CHECK_MASK: Final[int] = 4095
 #: 한 조합에 넣을 수 있는 '수업 칸 없는 강좌'(원격·시간 없음·미정) 최대 수.
@@ -504,3 +542,22 @@ CONSECUTIVE_MINIMIZE: Final[str] = "minimize"
 CONSECUTIVE_MAX_RUN: Final[str] = "max_run"
 DEFAULT_CONSECUTIVE_MODE: Final[str] = CONSECUTIVE_MINIMIZE
 DEFAULT_MAX_CONSECUTIVE: Final[int] = 3
+
+# ---------------------------------------------------------------------------
+# 8. 화면·내보내기
+# ---------------------------------------------------------------------------
+
+#: 시간표 칸 색(과목마다 차례로). 밝은 배경 + 검은 글자로 읽기 쉽게.
+COURSE_COLORS: Final[tuple[str, ...]] = (
+    "FFD6E0", "D6EAF8", "D5F5E3", "FCF3CF", "E8DAEF", "FDEBD0",
+    "D1F2EB", "FADBD8", "D4E6F1", "F9E79F", "ABEBC6", "F5CBA7",
+)
+#: 시간표에 항상 보여 줄 요일(월~금)과 교시 범위(1~9교시). 수업이 있으면 토·일, 0교시, 야간까지 늘린다.
+GRID_BASE_DAYS: Final[int] = 5
+GRID_BASE_FIRST_PERIOD: Final[int] = 1
+GRID_BASE_LAST_PERIOD: Final[int] = 9
+#: 엑셀 시트 이름 최대 길이(엑셀 제한).
+EXCEL_SHEET_NAME_MAX: Final[int] = 31
+
+#: 데이터 확인 탭에서 미리 보여 줄 행 수.
+PREVIEW_ROWS: Final[int] = 300

@@ -62,8 +62,10 @@ ScoreFn = Callable[[Sequence[Course]], float]
 #: Python 3.11+는 파이썬 함수 재귀가 C 스택을 쓰지 않아 한도를 올려도 안전하다.
 RECURSION_MARGIN = 1000
 
-#: 전공 먼저 순서에 쓸 시간 비율(시간 제한이 있고 전공 최소 학점이 있을 때).
-PRIMARY_PHASE_SHARE = 0.3
+#: 전공 먼저 순서에 쓸 시간 비율(시간 제한이 있고 전공 최소 학점이 있을 때). 실제 데이터 4개
+#: 시나리오(시간표 모양 묶기 포함)에서 0.3은 끝까지 돌 수 있는 경우도 끊겼고, 0.5는 그 경우를
+#: 끝내면서 나머지(시간 제한에 걸리는 경우)의 결과 점수는 같았다.
+PRIMARY_PHASE_SHARE = 0.5
 
 
 @dataclass(frozen=True)
@@ -81,6 +83,8 @@ class SolverOptions:
         group_order: 선택 그룹 정렬 기준(GROUP_ORDERS).
         prune_credit_upper, prune_credit_lower, prune_conflict, prune_score: 가지치기 on/off.
         merge_section_variants: 과목 구성이 같고 분반만 다른 조합을 하나로 묶기.
+        merge_same_layout: 시간표 모양(수업 칸)과 교양 아닌 과목이 같은 조합을 하나로 묶기.
+            교양만 다른 조합이 상위 K개를 채우지 않게 하고, 교양 대안 목록을 함께 돌려준다.
         majors_first: 전공 그룹을 먼저 탐색. None이면 전공 최소 학점이 있을 때만 켠다.
     """
 
@@ -98,6 +102,7 @@ class SolverOptions:
     prune_conflict: bool = True
     prune_score: bool = True
     merge_section_variants: bool = False
+    merge_same_layout: bool = False
     majors_first: bool | None = None
 
     def validate(self) -> None:
@@ -116,6 +121,8 @@ class SolverOptions:
             raise ValueError("시간 제한은 0보다 커야 합니다.")
         if self.group_order not in GROUP_ORDERS:
             raise ValueError(f"그룹 정렬 기준은 {GROUP_ORDERS} 중 하나여야 합니다.")
+        if self.merge_section_variants and self.merge_same_layout:
+            raise ValueError("분반 묶기와 시간표 모양 묶기는 함께 쓸 수 없습니다.")
 
     def without_pruning(self) -> "SolverOptions":
         """가지치기를 모두 끈 복사본(성능 비교용)."""
@@ -130,8 +137,12 @@ class Combination:
 
     courses: tuple[Course, ...]  # 과목코드 순
     score: float
-    variant_count: int = 1  # merge_section_variants일 때, 같은 과목 구성의 분반 조합 수
+    variant_count: int = 1  # 묶기 모드일 때 같은 묶음의 조합 수(분반 조합 수 또는 교양 대안 수)
     breakdown: ScoreBreakdown | None = None  # Scorer로 탐색했을 때 항목별 점수
+    alternatives: tuple[tuple[Course, ...], ...] = ()  # merge_same_layout: 교양 대안(대표 포함)
+    #: merge_same_layout: 대표 조합의 교양 칸마다 (칸 표시, 고를 과목 수, 같은 칸을 채울 수 있는 교양).
+    #: 칸 표시는 "화5-7"처럼, 원격은 "원격".
+    alternative_blocks: tuple[tuple[str, int, tuple[Course, ...]], ...] = ()
 
     @property
     def credits(self) -> float:
@@ -217,9 +228,10 @@ class _TopK:
     ``threshold``는 K개가 찼을 때 새 조합이 넘어야 하는 점수(찼기 전에는 -∞)다.
     """
 
-    def __init__(self, k: int, merge: bool) -> None:
+    def __init__(self, k: int, key_fn: Callable[[Sequence[Course], int], object] | None = None) -> None:
         self.k = k
-        self.merge = merge
+        self.key_fn = key_fn
+        self.merge = key_fn is not None
         self.heap: list[tuple] = []
         self.best: dict[frozenset[str], tuple] = {}
         self.sequence = itertools.count()
@@ -237,11 +249,11 @@ class _TopK:
             self.keys = {self._key(entry[2]) for entry in self.heap}
         self.dedup = True
 
-    def offer(self, score: float, chosen: Sequence[Course]) -> None:
-        """조합 하나를 상위 K개 후보로 제시한다."""
+    def offer(self, score: float, chosen: Sequence[Course], mask: int = 0) -> None:
+        """조합 하나를 상위 K개 후보로 제시한다. ``mask``는 조합의 수업 칸(묶기 키에 씀)."""
         order = -next(self.sequence)
         if self.merge:
-            self._offer_merge(score, order, chosen)
+            self._offer_merge(score, order, chosen, mask)
             return
         heap = self.heap
         if len(heap) >= self.k and (score, order) <= heap[0][:2]:
@@ -261,8 +273,8 @@ class _TopK:
         if len(heap) >= self.k:
             self.threshold = heap[0][0]
 
-    def _offer_merge(self, score: float, order: int, chosen: Sequence[Course]) -> None:
-        key = frozenset(c.code for c in chosen)
+    def _offer_merge(self, score: float, order: int, chosen: Sequence[Course], mask: int) -> None:
+        key = self.key_fn(chosen, mask)  # type: ignore[misc]
         best, heap = self.best, self.heap
         current = best.get(key)
         entry = (score, order, key, tuple(chosen))
@@ -538,9 +550,9 @@ def _search(
             return
         solutions += 1
         if use_scorer:
-            offer(evaluate(mask, feat, adjacent), chosen)
+            offer(evaluate(mask, feat, adjacent), chosen, mask)
         else:
-            offer(cr if score_fn is None else score_fn(chosen), chosen)
+            offer(cr if score_fn is None else score_fn(chosen), chosen, mask)
 
     def dfs(
         i: int, mask: int, cr: float, major: float, general: float, count: int, online: int,
@@ -635,7 +647,7 @@ def solve(
     options.validate()
     start = time.perf_counter()
     problems = _precheck(groups, options)
-    top = _TopK(options.top_k, options.merge_section_variants)
+    top = _TopK(options.top_k, _merge_key(options))
     stats = _Stats()
     timed_out = False
     phases = 0
@@ -660,16 +672,24 @@ def solve(
                     break
                 timed_out = True
 
-    by_code = {g.code: g for g in groups}
+    by_code = {c.code: g for g in groups for c in g.sections}
     combinations = []
     for entry in top.entries():
         courses = tuple(sorted(entry[-1], key=lambda c: c.code))
+        count, alternatives, blocks = 1, (), ()
+        if options.merge_section_variants:
+            count = count_variants(by_code, frozenset(c.code for c in courses), options)
+        elif options.merge_same_layout:
+            count, alternatives = layout_alternatives(courses, groups, options)
+            blocks = alternative_blocks(courses, groups)
         combinations.append(
             Combination(
                 courses,
                 entry[0],
-                count_variants(by_code, entry[2], options) if options.merge_section_variants else 1,
+                count,
                 scorer.breakdown(courses) if scorer is not None else None,
+                alternatives,
+                blocks,
             )
         )
     if not problems and stats.solutions == 0 and not timed_out:
@@ -725,10 +745,134 @@ def count_variants(
 ) -> int:
     """과목 구성 ``codes``로 만들 수 있는 유효한 분반 조합 수."""
     count = 0
-    for choice in itertools.product(*(groups_by_code[code].sections for code in sorted(codes))):
+    choices = [[s for s in groups_by_code[code].sections if s.code == code] for code in sorted(codes)]
+    for choice in itertools.product(*choices):
         if not violations(choice, options):
             count += 1
     return count
+
+
+def _merge_key(options: SolverOptions) -> Callable[[Sequence[Course], int], object] | None:
+    """묶기 모드의 묶음 키."""
+    if options.merge_section_variants:
+        return lambda chosen, mask: frozenset(c.code for c in chosen)
+    if options.merge_same_layout:
+        return lambda chosen, mask: (
+            mask,
+            frozenset(c.key for c in chosen if c.category is not Category.GENERAL),
+        )
+    return None
+
+
+def alternative_blocks(
+    courses: Sequence[Course], groups: Sequence[CourseGroup]
+) -> tuple[tuple[str, int, tuple[Course, ...]], ...]:
+    """대표 조합의 교양 칸마다 같은 칸(요일·교시가 똑같음)을 채울 수 있는 교양 강좌 목록(표시용).
+
+    원격 교양은 "원격" 한 칸으로 묶고, 대표 조합에 든 원격 교양 수를 '고를 과목 수'로 둔다.
+    학점·상한까지 맞춘 정확한 대안 수는 layout_alternatives가 센다.
+    """
+    from timetable.parser import format_slots
+
+    fixed = [c for c in courses if c.category is not Category.GENERAL]
+    fixed_codes = {c.code for c in fixed}
+    fixed_mask = 0
+    for course in fixed:
+        fixed_mask |= course.time_mask
+    pool = [
+        s for g in groups for s in g.sections
+        if s.category is Category.GENERAL and s.code not in fixed_codes and not s.clash_mask & fixed_mask
+    ]
+    blocks: list[tuple[str, int, tuple[Course, ...]]] = []
+    general = [c for c in courses if c.category is Category.GENERAL]
+    for course in general:
+        if course.is_online:
+            continue
+        options = {s.code: s for s in pool if s.time_mask == course.time_mask}
+        blocks.append((format_slots(course.slots), 1, tuple(sorted(options.values(), key=lambda c: c.name))))
+    online = sum(1 for c in general if c.is_online)
+    if online:
+        options = {s.code: s for s in pool if s.is_online}
+        blocks.append(("원격", online, tuple(sorted(options.values(), key=lambda c: c.name))))
+    return tuple(blocks)
+
+
+def layout_alternatives(
+    courses: Sequence[Course],
+    groups: Sequence[CourseGroup],
+    options: SolverOptions,
+    limit: int = config.LAYOUT_ALTERNATIVES_LIMIT,
+    kept: int = config.LAYOUT_ALTERNATIVES_KEPT,
+) -> tuple[int, tuple[tuple[Course, ...], ...]]:
+    """시간표 모양이 같은 교양 대안: 교양 아닌 과목은 그대로 두고, 같은 칸을 정확히 채우는
+    교양 조합(원격 교양 포함)을 모두 센다. 반환: (개수(최대 limit), 앞의 kept개 대안)."""
+    fixed = [c for c in courses if c.category is not Category.GENERAL]
+    fixed_codes = {c.code for c in fixed}
+    fixed_mask = 0
+    for course in fixed:
+        fixed_mask |= course.time_mask
+    full_mask = 0
+    for course in courses:
+        full_mask |= course.time_mask
+    target = full_mask & ~fixed_mask
+    candidates: list[list[Course]] = []
+    for group in groups:
+        sections = [
+            s for s in group.sections
+            if s.category is Category.GENERAL
+            and s.code not in fixed_codes
+            and not s.time_mask & ~target
+            and not s.clash_mask & fixed_mask
+        ]
+        if sections:
+            candidates.append(sections)
+    reach = [0] * (len(candidates) + 1)
+    for i in range(len(candidates) - 1, -1, -1):
+        union = 0
+        for s in candidates[i]:
+            union |= s.time_mask
+        reach[i] = reach[i + 1] | union
+    found: list[tuple[Course, ...]] = []
+    count = 0
+    chosen: list[Course] = []
+    max_online = math.inf if options.max_online_courses is None else options.max_online_courses
+    max_general = math.inf if options.max_general_credits is None else options.max_general_credits
+    max_courses = math.inf if options.max_courses is None else options.max_courses
+    base_credits = sum(c.credits for c in fixed)
+    base_online = sum(1 for c in fixed if c.is_online)
+
+    def dfs(i: int, remaining: int, used: int, credits: float, general: float, online: int) -> None:
+        # 학점·교양 학점·원격 수·과목 수 상한을 넘는 가지는 바로 자른다(잎에서만 보면 원격 교양
+        # 수십 개의 '넣기/빼기'가 2^n으로 늘어난다).
+        nonlocal count
+        if count >= limit or remaining & ~reach[i]:
+            return
+        if i == len(candidates):
+            if not remaining and not violations([*fixed, *chosen], options):
+                count += 1
+                if len(found) < kept:
+                    found.append(tuple(sorted(chosen, key=lambda c: c.code)))
+            return
+        for section in candidates[i]:
+            if section.time_mask & ~remaining or section.clash_mask & used:
+                continue
+            new_credits = credits + section.credits
+            new_online = online + section.is_online
+            if (
+                new_credits > options.max_credits
+                or general + section.credits > max_general
+                or new_online > max_online
+                or len(fixed) + len(chosen) + 1 > max_courses
+            ):
+                continue
+            chosen.append(section)
+            dfs(i + 1, remaining & ~section.time_mask, used | section.time_mask, new_credits,
+                general + section.credits, new_online)
+            chosen.pop()
+        dfs(i + 1, remaining, used, credits, general, online)
+
+    dfs(0, target, fixed_mask, base_credits, 0.0, base_online)
+    return count, tuple(found)
 
 
 # ---------------------------------------------------------------------------

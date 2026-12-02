@@ -32,7 +32,7 @@ import pandas as pd
 
 from timetable import config
 from timetable.config import DEFAULT_PERIOD_SCHEDULE, PeriodSchedule
-from timetable.models import Course, Slot, TimeStatus, slot_bit, slots_to_mask
+from timetable.models import Category, Course, Slot, TimeStatus, slot_bit, slots_to_mask
 
 _DAY_CHARS = "".join(config.DAYS)
 _NIGHT_LETTERS = "".join(config.NIGHT_PERIOD_LABELS)
@@ -269,6 +269,7 @@ class ParseFailure:
     name: str
     raw_time: str
     reason: str
+    source: str = ""
 
 
 @dataclass
@@ -297,7 +298,7 @@ class CourseBuildResult:
 
     def failures_frame(self) -> pd.DataFrame:
         """파싱 실패 리포트 표(행 번호, 코드, 분반, 과목명, 원본 문자열, 사유)."""
-        columns = ["row", "code", "section", "name", "raw_time", "reason"]
+        columns = ["source", "row", "code", "section", "name", "raw_time", "reason"]
         return pd.DataFrame([vars(f) for f in self.failures], columns=columns)
 
 
@@ -328,7 +329,10 @@ def build_courses(
             parsed = parse_time(rec["raw_time"], schedule)
         except TimeParseError as error:
             result.failures.append(
-                ParseFailure(rec["row"], rec["code"], rec["section"], rec["name"], rec["raw_time"], str(error))
+                ParseFailure(
+                    rec["row"], rec["code"], rec["section"], rec["name"], rec["raw_time"], str(error),
+                    rec.get("source", ""),
+                )
             )
             continue
         remote = bool(rec["online_flag"] or rec["online_by_delivery"] or parsed.remote_hint)
@@ -341,7 +345,7 @@ def build_courses(
                 section=rec["section"],
                 name=rec["name"],
                 credits=float(rec["credits"]),
-                category=rec["category"],
+                category=Category(rec["category"]),
                 category_raw=rec["category_raw"],
                 dept=rec["dept"],
                 grade=rec["grade"],
@@ -360,6 +364,7 @@ def build_courses(
                 curriculum=rec["curriculum"],
                 notes=rec["notes"],
                 conflict_mask=clash_mask(parsed.slots),
+                source=rec.get("source", ""),
             )
         )
     return result

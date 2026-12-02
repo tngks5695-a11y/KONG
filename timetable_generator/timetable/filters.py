@@ -10,6 +10,8 @@
    - 야간: 선택 학과 전공의 절반 이상이 야간이면 포함, 아니면 제외(``include_night=None``이면 자동).
    - 시간 없는 강좌: 원격은 기본 포함, '시간 없음'·'미정'은 기본 제외(현장실습·학점교류 등).
 ④ 공강 요일·기피 교시에 한 칸이라도 걸리는 분반 제거. 분반 지정이 있으면 그 분반만 남김.
+⑤ 타대학(OCU, 과목명 "(타)…")은 학기당 1과목(3학점)까지: 필수로 넣은 OCU가 있으면 나머지 OCU를
+   빼고, 없으면 OCU들을 한 그룹으로 묶는다.
 
 필터 뒤 과목코드별로 묶어 ``CourseGroup``을 만들고, 그룹별 남은 분반 수를 로그로 남긴다.
 """
@@ -19,7 +21,7 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Iterable, Mapping
+from typing import Iterable, Mapping, Sequence
 
 import pandas as pd
 
@@ -41,6 +43,8 @@ REASON_NO_TIME = "시간 없음·미정"
 REASON_FREE_DAY = "공강 요일"
 REASON_AVOID_PERIOD = "기피 교시"
 REASON_PINNED = "지정 분반 아님"
+REASON_AREA = "교양영역 아님"
+REASON_OCU = "타대학(OCU) 학점 한도"
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,7 @@ class FilterOptions:
         completed_codes: 기이수 과목코드.
         required_codes: 필수 과목코드(반드시 포함).
         pinned_sections: 과목코드 → 허용 분반. 여기 있는 과목도 필수로 본다.
+        general_areas: 교양영역 필터. 주면 이 영역의 교양만 남긴다(영역을 모르는 교양은 제외).
     """
 
     departments: frozenset[str] = frozenset()
@@ -79,6 +84,7 @@ class FilterOptions:
     completed_codes: frozenset[str] = frozenset()
     required_codes: frozenset[str] = frozenset()
     pinned_sections: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    general_areas: frozenset[str] | None = None
 
     @property
     def all_required(self) -> frozenset[str]:
@@ -227,6 +233,8 @@ def _eligibility_reason(
     elif course.category is Category.GENERAL:
         if not options.include_general:
             return REASON_GENERAL
+        if options.general_areas is not None and course.area not in options.general_areas:
+            return REASON_AREA
     elif not options.include_other:
         return REASON_OTHER
     if campuses is not None and course.campus and course.campus not in campuses:
@@ -297,6 +305,7 @@ def apply_filters(courses: Iterable[Course], options: FilterOptions) -> FilterRe
             detail = ", ".join(f"{k} {v}" for k, v in reasons.items())
             problems.append(f"필수 과목 {code}: 남은 분반이 없습니다({detail}).")
 
+    _limit_ocu(kept, required, removed, problems, total_by_code)
     groups = [
         CourseGroup(code, tuple(sections), code in required, total_by_code[code])
         for code, sections in sorted(kept.items())
@@ -304,6 +313,38 @@ def apply_filters(courses: Iterable[Course], options: FilterOptions) -> FilterRe
     result = FilterResult(groups, removed, campuses, include_night, problems)
     _log_result(result)
     return result
+
+
+def _is_ocu(sections: Sequence[Course]) -> bool:
+    return sections[0].name.startswith(config.OCU_NAME_PREFIX)
+
+
+def _limit_ocu(
+    kept: dict[str, list[Course]],
+    required: frozenset[str],
+    removed: list[Removal],
+    problems: list[str],
+    total_by_code: Counter[str],
+) -> None:
+    """OCU("(타)") 과목은 학기당 3학점(1과목)까지.
+
+    - 필수로 넣은 OCU가 있으면 나머지 OCU는 뺀다(사유: REASON_OCU).
+    - 없으면 필수가 아닌 OCU를 한 그룹으로 묶어 한 조합에 1과목만 들어가게 한다.
+    """
+    required_ocu = [code for code in sorted(kept) if code in required and _is_ocu(kept[code])]
+    optional_ocu = [code for code in sorted(kept) if code not in required and _is_ocu(kept[code])]
+    if required_ocu:
+        for code in optional_ocu:
+            removed.extend(Removal(c, REASON_OCU) for c in kept.pop(code))
+        credits = sum(min(c.credits for c in kept[code]) for code in required_ocu)
+        if credits > config.REG_OCU_MAX_CREDITS:
+            problems.append(
+                f"타대학(OCU) 과목은 학기당 {config.REG_OCU_MAX_CREDITS:g}학점까지인데 "
+                f"필수로 {credits:g}학점({', '.join(required_ocu)})을 골랐습니다."
+            )
+    elif len(optional_ocu) > 1:
+        kept[config.OCU_GROUP_CODE] = [c for code in optional_ocu for c in kept.pop(code)]
+        total_by_code[config.OCU_GROUP_CODE] = len(kept[config.OCU_GROUP_CODE])
 
 
 def _log_result(result: FilterResult) -> None:

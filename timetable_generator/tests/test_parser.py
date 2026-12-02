@@ -220,7 +220,7 @@ def test_failure_report_has_row_and_raw_text(tmp_path: Path) -> None:
     loaded = load_course_table(path)
     result = build_courses(loaded.table)
     frame = result.failures_frame()
-    assert list(frame.columns) == ["row", "code", "section", "name", "raw_time", "reason"]
+    assert list(frame.columns) == ["source", "row", "code", "section", "name", "raw_time", "reason"]
     rows = {(r["code"], r["section"]): r["row"] for r in loaded.table.to_dict("records")}
     for failure in result.failures:
         assert failure.row == rows[(failure.code, failure.section)]  # 원본 엑셀 행 번호

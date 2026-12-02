@@ -110,6 +110,8 @@ class Course:
         day_night: 주야 구분 원문(주간/야간).
         curriculum: 교육과정구분 원문(예: 균형교양선택, 전공핵심).
         notes: 수강참고사항 원문(수강 제한 안내 등).
+        source: 출처(파일명 · 시트명 또는 표 번호).
+        area: 교양영역(교양 편성표에서 찾은 값, 없으면 "").
         conflict_mask: 같은 요일에 실제 시각이 겹치는 교시까지 넓힌 마스크(None이면 time_mask).
             예: 토 10교시(13:00-13:45)는 토 5교시(13:00-13:50)와 겹친다. 충돌은 한쪽의 clash_mask와
             다른 쪽의 time_mask로 판정한다(clash_mask는 상대가 차지하면 겹치는 교시를 모두 포함).
@@ -138,6 +140,8 @@ class Course:
     curriculum: str = ""
     notes: str = field(default="", compare=False)
     conflict_mask: int | None = field(default=None, compare=False)
+    source: str = field(default="", compare=False)  # 어느 파일·시트·표에서 왔는지
+    area: str = ""  # 교양영역(교양 편성표를 올렸을 때). 예: "A(인간사회문학역사)"
 
     @property
     def key(self) -> tuple[str, str]:

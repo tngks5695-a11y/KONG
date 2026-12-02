@@ -138,7 +138,7 @@ def test_second_phase_continues_with_found_results(
 @pytest.mark.parametrize("merge", [False, True])
 def test_dedup_after_phase_switch(merge: bool) -> None:
     """2단계에서 1단계가 찾은 조합을 다시 만나도 한 번만 남는다(직접 _TopK 검사)."""
-    top = solver._TopK(3, merge)
+    top = solver._TopK(3, solver._merge_key(SolverOptions(merge_section_variants=merge)))
     first = [make_course("A", "01", slots={(MON, 1)}), make_course("B", "01", slots={(TUE, 1)})]
     top.offer(4.0, first)
     top.enable_dedup()

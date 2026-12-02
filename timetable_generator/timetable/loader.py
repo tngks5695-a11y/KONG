@@ -27,6 +27,7 @@ from typing import IO, Any, Iterable, Mapping
 import pandas as pd
 
 from timetable import config
+from timetable.importers import DOCUMENT_FORMATS, SPAN, RawTable, clean_title, read_tables
 from timetable.models import Category
 
 Source = str | Path | IO[bytes]
@@ -34,6 +35,7 @@ Source = str | Path | IO[bytes]
 #: 정규화 결과 테이블의 컬럼 순서.
 TABLE_COLUMNS: tuple[str, ...] = (
     "row",
+    "source",
     "code",
     "section",
     "name",
@@ -77,6 +79,9 @@ _ZERO_WIDTH = re.compile(r"[​‌‍﻿]")
 _BRACKETED = re.compile(r"[\(\[\{<][^\)\]\}>]*[\)\]\}>]")
 _HEADER_TRIM = "*:："
 _CODE_SECTION = re.compile(config.CODE_SECTION_PATTERN)
+_CODE_SECTION_DIGITS = re.compile(config.CODE_SECTION_DIGITS_PATTERN)
+#: 가로로 합쳐진 헤더 "강의시간(강의실)"을 두 컬럼 "강의시간", "강의실"로 나눌 때 쓰는 패턴.
+_SPANNED_HEADER = re.compile(r"^(?P<outer>[^()]+)\((?P<inner>[^()]+)\)$")
 _CREDIT = re.compile(config.CREDIT_PATTERN)
 _GRADE_RANGE = re.compile(r"^(\d+)[~\-](\d+)$")
 _GRADE_SPLIT = re.compile(r"[,·/]")
@@ -165,13 +170,25 @@ class ColumnMapping:
 
 @dataclass(frozen=True)
 class LoadIssue:
-    """정규화 중 발견한 문제. ``row``는 원본 엑셀 행 번호."""
+    """정규화 중 발견한 문제. ``row``는 원본 행 번호(시트 또는 문서 표 안에서 1부터)."""
 
     row: int
     level: str
     field: str
     value: str
     message: str
+    source: str = ""  # 시트명 또는 "표 2" (문서). 여러 파일을 합칠 때는 파일명도 붙는다
+
+
+@dataclass(frozen=True)
+class TableUse:
+    """파일 안의 표(시트) 하나를 썼는지와 이유."""
+
+    name: str
+    title: str
+    used: bool
+    rows: int
+    note: str = ""
 
 
 @dataclass
@@ -182,12 +199,14 @@ class LoadResult:
     mapping: ColumnMapping
     issues: list[LoadIssue] = field(default_factory=list)
     sheet_names: list[str] = field(default_factory=list)
+    format: str = ""  # importers.FORMAT_*
+    tables: list[TableUse] = field(default_factory=list)
 
     def issues_frame(self, levels: Iterable[str] | None = None) -> pd.DataFrame:
         """문제 목록을 표로. ``levels``를 주면 해당 수준만."""
         wanted = set(levels) if levels else None
         rows = [vars(i) for i in self.issues if wanted is None or i.level in wanted]
-        return pd.DataFrame(rows, columns=["row", "level", "field", "value", "message"])
+        return pd.DataFrame(rows, columns=["source", "row", "level", "field", "value", "message"])
 
 
 # ---------------------------------------------------------------------------
@@ -230,12 +249,33 @@ def _synonym_index(
     return index
 
 
+def _spanned_names(text: str, width: int) -> list[str]:
+    """가로로 ``width``칸 합쳐진 헤더의 컬럼명들. "강의시간(강의실)" 2칸 → ["강의시간", "강의실"]."""
+    match = _SPANNED_HEADER.match(text)
+    if width == 2 and match:
+        return [match.group("outer").strip(), match.group("inner").strip()]
+    return [text] * width
+
+
 def _unique_headers(cells: Iterable[Any]) -> list[str]:
-    """헤더 셀을 고유한 컬럼명 리스트로. 빈 셀은 "(빈 헤더 N)", 중복은 "_2" 접미사."""
+    """헤더 셀을 고유한 컬럼명 리스트로. 빈 셀은 "(빈 헤더 N)", 중복은 "_2" 접미사.
+
+    문서 표에서 가로로 합쳐진 헤더(뒤 칸이 importers.SPAN)는 _spanned_names로 나눈다.
+    """
+    raw = list(cells)
+    expanded: list[str] = []
+    i = 0
+    while i < len(raw):
+        width = 1
+        while i + width < len(raw) and raw[i + width] is SPAN:
+            width += 1
+        text = clean_cell(raw[i])
+        expanded += _spanned_names(text, width) if text else [""] * width
+        i += width
     names: list[str] = []
     seen: Counter[str] = Counter()
-    for position, cell in enumerate(cells, start=1):
-        name = clean_cell(cell) or f"(빈 헤더 {position})"
+    for position, cell in enumerate(expanded, start=1):
+        name = cell or f"(빈 헤더 {position})"
         seen[name] += 1
         if seen[name] > 1:
             name = f"{name}_{seen[name]}"
@@ -451,8 +491,11 @@ def normalize_section(raw: str) -> str:
 
 
 def split_code_section(raw_code: str) -> tuple[str, str | None]:
-    """"CSE2010-01" 같은 코드에서 (코드, 분반)을 분리. 패턴이 아니면 (원문, None)."""
-    match = _CODE_SECTION.match(raw_code)
+    """코드에서 (코드, 분반)을 분리. "CSE2010-01" 또는 9자리 과목번호 "200389702"(7+2).
+
+    패턴이 아니면 (원문, None).
+    """
+    match = _CODE_SECTION.match(raw_code) or _CODE_SECTION_DIGITS.match(raw_code)
     if not match:
         return raw_code, None
     return match.group("code"), normalize_section(match.group("section"))
@@ -489,9 +532,14 @@ def _is_repeated_header(values: Mapping[str, str], mapping: ColumnMapping) -> bo
 
 
 def normalize_rows(
-    raw: pd.DataFrame, mapping: ColumnMapping
+    raw: pd.DataFrame, mapping: ColumnMapping, source: str = ""
 ) -> tuple[pd.DataFrame, list[LoadIssue]]:
     """헤더 아래 데이터 행을 표준 테이블로 정규화한다.
+
+    Args:
+        raw: 헤더 없는 원형 격자.
+        mapping: 컬럼 매핑.
+        source: 결과·문제 목록의 ``source`` 칸에 넣을 이름(시트명, "표 2" 등).
 
     Returns:
         (TABLE_COLUMNS 순서의 DataFrame, LoadIssue 리스트)
@@ -509,7 +557,7 @@ def normalize_rows(
         return values.get(column, "") if column else ""
 
     def issue(row: int, level: str, field_name: str, value: str, message: str) -> None:
-        issues.append(LoadIssue(row, level, field_name, value, message))
+        issues.append(LoadIssue(row, level, field_name, value, message, source))
 
     def merge_into(
         target: dict[str, Any], time_text: str, room: str, professor: str, row: int
@@ -591,6 +639,7 @@ def normalize_rows(
         delivery = get(values, "delivery")
         record: dict[str, Any] = {
             "row": excel_row,
+            "source": source,
             "code": code,
             "section": section,
             "name": name,
@@ -653,7 +702,9 @@ def normalize_rows(
             f"분반 정보 없음 → {record['section']} 자동 부여",
         )
 
-    table = pd.DataFrame(records, columns=list(TABLE_COLUMNS))
+    # dtype=object: pandas 3 + pyarrow는 문자열 칸을 str로 바꿔 Category(StrEnum)·frozenset 등이
+    # 평범한 값으로 변하므로, 값 그대로 보존한다.
+    table = pd.DataFrame(records, columns=list(TABLE_COLUMNS), dtype=object)
     return table, issues
 
 
@@ -662,33 +713,94 @@ def normalize_rows(
 # ---------------------------------------------------------------------------
 
 
+def _missing_required_error(mapping: ColumnMapping) -> MappingError:
+    labels = ", ".join(f"{config.FIELD_LABELS[f]}({f})" for f in mapping.missing_required)
+    return MappingError(
+        f"필수 필드를 찾지 못했습니다: {labels}. 헤더: {mapping.columns}. "
+        "컬럼 매핑에서 직접 지정하거나 config.COLUMN_SYNONYMS에 동의어를 추가하세요."
+    )
+
+
 def load_course_table(
     source: Source,
     overrides: Mapping[str, str | None] | None = None,
     sheet: str | None = None,
+    filename: str | None = None,
 ) -> LoadResult:
-    """엑셀을 읽어 정규화된 강좌 테이블을 돌려준다.
+    """개설강좌 파일을 읽어 정규화된 강좌 테이블을 돌려준다.
+
+    엑셀·CSV는 헤더 점수가 가장 높은 시트(또는 ``sheet``) 하나를 쓴다. Word(.docx)·한글(.hwpx,
+    .hwp) 문서는 필수 컬럼(과목코드·과목명·학점·강의시간)이 있는 **모든 표**를 합친다. 이때 표에
+    개설학과 칸이 없으면 표 바로 앞 제목(예: "□ 스마트인프라공학과")을 개설학과로 쓴다.
 
     Args:
         source: 파일 경로 또는 바이너리 파일 객체(Streamlit 업로드 파일 포함).
-        overrides: 표준필드 → 실제 컬럼명 수동 매핑.
-        sheet: 시트명. None이면 헤더 점수가 가장 높은 시트.
+        overrides: 표준필드 → 실제 컬럼명 수동 매핑(문서는 모든 표에 적용).
+        sheet: 시트명(엑셀). None이면 헤더 점수가 가장 높은 시트.
+        filename: 형식 판별에 쓸 파일 이름(파일 객체일 때).
 
     Raises:
         MappingError: 헤더를 못 찾았거나 필수 필드가 매핑되지 않았을 때.
+        importers.UnsupportedFormat: 읽을 수 없는 형식.
     """
-    sheets = read_workbook(source)
-    sheet_name, header_index, _ = choose_sheet(sheets, sheet)
-    raw = sheets[sheet_name]
-    mapping = build_mapping(raw, sheet_name, header_index, overrides)
-    if mapping.missing_required:
-        labels = ", ".join(f"{config.FIELD_LABELS[f]}({f})" for f in mapping.missing_required)
-        raise MappingError(
-            f"필수 필드를 찾지 못했습니다: {labels}. 헤더: {mapping.columns}. "
-            "overrides로 직접 지정하거나 config.COLUMN_SYNONYMS에 동의어를 추가하세요."
+    kind, raw_tables = read_tables(source, filename)
+    if kind not in DOCUMENT_FORMATS:
+        sheets = {t.name: t.grid for t in raw_tables}
+        sheet_name, header_index, _ = choose_sheet(sheets, sheet)
+        raw = sheets[sheet_name]
+        mapping = build_mapping(raw, sheet_name, header_index, overrides)
+        if mapping.missing_required:
+            raise _missing_required_error(mapping)
+        table, issues = normalize_rows(raw, mapping, sheet_name)
+        uses = [TableUse(sheet_name, "", True, len(table))]
+        return LoadResult(table, mapping, issues, list(sheets), kind, uses)
+    return _load_document_tables(raw_tables, overrides, kind)
+
+
+def _load_document_tables(
+    raw_tables: list[RawTable], overrides: Mapping[str, str | None] | None, kind: str
+) -> LoadResult:
+    """문서의 표들 중 개설강좌 표를 모두 정규화해 합친다."""
+    frames: list[pd.DataFrame] = []
+    issues: list[LoadIssue] = []
+    uses: list[TableUse] = []
+    first_mapping: ColumnMapping | None = None
+    for raw_table in raw_tables:
+        header_index, matches = detect_header_row(raw_table.grid)
+        if matches < config.HEADER_MIN_MATCHES:
+            uses.append(TableUse(raw_table.name, raw_table.title, False, 0, "개설강좌 표 헤더 아님"))
+            continue
+        try:
+            mapping = build_mapping(raw_table.grid, raw_table.name, header_index, overrides)
+        except MappingError as error:
+            uses.append(TableUse(raw_table.name, raw_table.title, False, 0, str(error)))
+            continue
+        if mapping.missing_required:
+            missing = ", ".join(config.FIELD_LABELS[f] for f in mapping.missing_required)
+            uses.append(TableUse(raw_table.name, raw_table.title, False, 0, f"필수 칸 없음: {missing}"))
+            continue
+        table, table_issues = normalize_rows(raw_table.grid, mapping, raw_table.name)
+        dept = clean_title(raw_table.title)
+        note = ""
+        if mapping.column_for("dept") is None and dept:
+            table["dept"] = pd.Series([dept] * len(table), index=table.index, dtype=object)
+            note = f"개설학과 칸이 없어 표 제목 '{dept}'을(를) 개설학과로 사용"
+        frames.append(table)
+        issues += table_issues
+        uses.append(TableUse(raw_table.name, raw_table.title, True, len(table), note))
+        first_mapping = first_mapping or mapping
+    if first_mapping is None:
+        reasons = "; ".join(f"{u.name}: {u.note}" for u in uses) or "표가 없음"
+        raise MappingError(f"문서에서 개설강좌 표를 찾지 못했습니다({reasons}).")
+    table = pd.concat(frames, ignore_index=True) if len(frames) > 1 else frames[0]
+    duplicated = table.duplicated(subset=["code", "section"], keep="first")
+    for record in table[duplicated].to_dict("records"):
+        issues.append(
+            LoadIssue(record["row"], LEVEL_WARNING, "section", f"{record['code']}-{record['section']}",
+                      "다른 표에도 같은 과목코드·분반이 있어 앞 표의 것을 사용", record["source"])
         )
-    table, issues = normalize_rows(raw, mapping)
-    return LoadResult(table, mapping, issues, list(sheets))
+    table = table[~duplicated].reset_index(drop=True)
+    return LoadResult(table, first_mapping, issues, [u.name for u in uses], kind, uses)
 
 
 # ---------------------------------------------------------------------------
@@ -724,11 +836,12 @@ class StructureReport:
         """사람이 읽는 텍스트 리포트."""
         r, m = self.result, self.result.mapping
         lines = [
-            f"[시트] {r.sheet_names} → 사용: {m.sheet_name!r}, 헤더 행: {m.header_row}행",
-            f"       시트별 헤더 일치 수: {self.header_scores}",
-            "",
-            "[컬럼 매핑]",
+            f"[시트·표] {r.sheet_names} → 사용: {[u.name for u in r.tables if u.used]}, "
+            f"헤더 행: {m.header_row}행 ({r.format})",
+            f"       시트·표별 헤더 일치 수: {self.header_scores}",
         ]
+        lines += [f"       {u.name} '{u.title}': {u.note}" for u in r.tables if u.note]
+        lines += ["", "[컬럼 매핑]"]
         for f in config.STANDARD_FIELDS:
             match = m.matches[f]
             req = "*" if f in config.REQUIRED_FIELDS else " "
@@ -763,8 +876,12 @@ def analyze_structure(
     sheet: str | None = None,
     sample_size: int = 3,
 ) -> StructureReport:
-    """엑셀 구조를 분석한다: 헤더 위치, 매핑, 채움률, 값 분포, 강의시간 형태."""
-    sheets = read_workbook(source)
+    """파일 구조를 분석한다: 헤더 위치, 매핑, 채움률, 값 분포, 강의시간 형태.
+
+    문서(.docx/.hwpx/.hwp)는 첫 번째로 쓴 표를 기준으로 채움률을 계산한다.
+    """
+    _, raw_tables = read_tables(source)
+    sheets = {t.name: t.grid for t in raw_tables}
     header_scores = {name: detect_header_row(raw)[1] for name, raw in sheets.items()}
     result = load_course_table(source, overrides, sheet)
     m = result.mapping
@@ -802,7 +919,7 @@ def analyze_structure(
 
 def main(argv: list[str] | None = None) -> None:
     """명령행 진입점: 구조 분석 리포트를 출력한다."""
-    parser = argparse.ArgumentParser(description="개설강의 엑셀 구조 분석")
+    parser = argparse.ArgumentParser(description="개설강의 파일(엑셀·CSV·Word·한글) 구조 분석")
     parser.add_argument("path", type=Path)
     parser.add_argument("--sheet", default=None)
     parser.add_argument("--issues", action="store_true", help="이슈 전체 출력")
