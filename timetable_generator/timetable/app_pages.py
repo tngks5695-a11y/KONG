@@ -242,7 +242,9 @@ def editor_page(ctx: AppContext) -> None:
     cols[1].metric("전공", f"{summary.major:g}")
     cols[2].metric("교양", f"{summary.general:g}")
     cols[3].metric("기타", f"{summary.other:g}")
-    cols[4].metric("과목 수", f"{summary.count}" + (f" (원격 등 {summary.unscheduled})" if summary.unscheduled else ""))
+    cols[4].metric("과목 수", f"{summary.count}")
+    if summary.unscheduled:
+        cols[4].caption(f"원격·시간 없음 {summary.unscheduled}과목 포함")
     for warning in timetable_warnings(courses):
         st.warning(md(warning))
     _upcoming_events(ctx)
@@ -252,7 +254,7 @@ def editor_page(ctx: AppContext) -> None:
     st.html(courses_timetable_html(courses, highlight=[s for b in blocks for s in b.slots]))
     if show_free:
         for line in free_summary(blocks) or ["월~금 1~9교시에 빈 시간이 없습니다."]:
-            st.caption(line)
+            st.caption(md(line))  # '6~9교시(14:00~17:50)'의 ~가 취소선이 되지 않게
     if not courses:
         st.info("아직 과목이 없습니다. 아래 '넣을 수 있는 과목'에서 고르거나, '시간표 만들기' 결과에서 '편집하기'를 누르세요.")
 
@@ -741,7 +743,7 @@ def _free_time_view(entries: list[tuple[str, list[Course]]]) -> None:
         for label, courses in entries:
             st.markdown(f"**{md(label)}**")
             for line in free_summary(free_blocks(courses, days, first, last)) or ["빈 시간 없음"]:
-                st.caption(line)
+                st.caption(md(line))
 
 
 # ---------------------------------------------------------------------------

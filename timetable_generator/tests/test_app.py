@@ -242,3 +242,14 @@ def test_untrusted_names_are_escaped(home: Path) -> None:
     assert not app.exception
     shown = " ".join(m.value for m in app.markdown)
     assert "\\[클릭\\]\\(http://evil\\.example\\)" in shown and "](http://evil.example)" not in shown
+
+
+def test_free_time_summary_is_not_strikethrough(home: Path) -> None:
+    """'6~9교시(14:00~17:50)'의 물결표가 마크다운 취소선으로 바뀌지 않게 이스케이프한다."""
+    app = run_app()
+    start_demo_search(app)
+    button(app, "이 시간표 편집하기").click().run()
+    app.toggle(key="show_free_예시-mock").set_value(True).run()  # 예시 학기 id
+    assert not app.exception
+    lines = [c.value for c in app.caption if "교시" in c.value and ("하루 종일" in c.value or "수업" in c.value)]
+    assert lines and all("~" not in line.replace("\\~", "") for line in lines)
