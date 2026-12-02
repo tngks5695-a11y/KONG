@@ -29,6 +29,7 @@ from timetable.app_pages import (  # noqa: E402
     PAGE_EDITOR,
     PAGE_GENERATOR,
     PAGE_GPA,
+    PAGE_GRADUATION,
     PAGES,
     SEARCH_KEY,
     AppContext,
@@ -37,6 +38,7 @@ from timetable.app_pages import (  # noqa: E402
     data_page,
     editor_page,
     gpa_page,
+    graduation_page,
     md,
     open_in_editor,
     read_share_link,
@@ -614,7 +616,7 @@ def main() -> None:
         )
         for problem in planner.problems:
             st.warning(problem)
-    elif page not in (PAGE_COMPARE, PAGE_GPA):
+    elif page not in (PAGE_COMPARE, PAGE_GPA, PAGE_GRADUATION):
         st.markdown(
             "왼쪽에서 **개설강좌 파일**을 올리세요. 학교 포털 엑셀, 학과 시간표(Word·한글 표), 교양 편성표를 "
             "함께 올릴 수 있고 학기별로 보관됩니다."
@@ -631,6 +633,8 @@ def main() -> None:
         agenda_page(ctx)
     elif page == PAGE_GPA:
         gpa_page(ctx)
+    elif page == PAGE_GRADUATION:
+        graduation_page(ctx)
     elif page == PAGE_DATA:
         data_page(ctx)
 

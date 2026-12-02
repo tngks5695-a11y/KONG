@@ -139,6 +139,46 @@ class UserDataStore:
         _write_json(self.root / config.SETTINGS_FILE, settings)
         return problems
 
+    # -- 졸업 요건 설정 ----------------------------------------------------
+
+    def _settings(self) -> dict:
+        data = _read_json(self.root / config.SETTINGS_FILE)
+        return data if isinstance(data, dict) else {}
+
+    def profile(self) -> str:
+        """고른 졸업 요건(curriculum.Requirement.key). 없으면 ""."""
+        value = self._settings().get("requirement")
+        return value if isinstance(value, str) else ""
+
+    def set_profile(self, key: str) -> None:
+        """졸업 요건 선택을 저장한다."""
+        settings = self._settings()
+        settings["requirement"] = clean_text(key, config.TEXT_FIELD_MAX * 2)
+        _write_json(self.root / config.SETTINGS_FILE, settings)
+
+    def requirement_overrides(self, key: str) -> dict[str, list[int | None]]:
+        """졸업 요건 값을 직접 고친 것(영역 → [최소, 최대])."""
+        stored = self._settings().get("requirement_overrides", {})
+        values = stored.get(key) if isinstance(stored, dict) else None
+        result = {}
+        for area, value in (values or {}).items():
+            if (isinstance(area, str) and isinstance(value, list) and len(value) == 2
+                    and all(v is None or (isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 300) for v in value)):
+                result[area] = value
+        return result
+
+    def set_requirement_overrides(self, key: str, values: dict[str, list[int | None]]) -> None:
+        """졸업 요건 수정값을 저장한다(빈 사전이면 지운다)."""
+        settings = self._settings()
+        stored = settings.get("requirement_overrides")
+        stored = stored if isinstance(stored, dict) else {}
+        if values:
+            stored[key] = values
+        else:
+            stored.pop(key, None)
+        settings["requirement_overrides"] = stored
+        _write_json(self.root / config.SETTINGS_FILE, settings)
+
     # -- 학기별 플래너 ------------------------------------------------------
 
     def _planner_path(self, semester_id: str) -> Path:

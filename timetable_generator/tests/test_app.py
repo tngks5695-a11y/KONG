@@ -253,3 +253,49 @@ def test_free_time_summary_is_not_strikethrough(home: Path) -> None:
     assert not app.exception
     lines = [c.value for c in app.caption if "교시" in c.value and ("하루 종일" in c.value or "수업" in c.value)]
     assert lines and all("~" not in line.replace("\\~", "") for line in lines)
+
+
+# ---------------------------------------------------------------------------
+# Phase 7: 졸업 요건
+# ---------------------------------------------------------------------------
+
+
+def test_graduation_page_and_require_offered(home: Path) -> None:
+    """졸업 요건: 저장한 학과·입학년도로 열리고, 이번 학기에 열리는 미이수 필수 과목을 시간표 만들기에 넣는다."""
+    from timetable.gpa import GradeRecord
+    from timetable.userdata import UserDataStore
+
+    header = "교과목코드,분반,교과목명,학점,이수구분,강의시간,개설학과\n"
+    rows = "2007886,01,선형대수및프로그래밍,3,전공필수,월1 월2 월3,스마트인프라공학과\n2009311,01,융합캡스톤디자인,3,전공선택,화1 화2 화3,스마트인프라공학과\n"
+    store = SemesterStore(home)
+    sid = store.ensure(SemesterName("2026-2", "2026학년도 2학기")).id
+    store.add_file(sid, "개설강좌.csv", (header + rows).encode("utf-8-sig"), ROLE_COURSES)
+    data = UserDataStore(home)
+    data.save_gpa_records([GradeRecord("2023-1", "소프트웨어IoT공학", 3, "A+", code="2009312"),
+                           GradeRecord("2023-1", "글쓰기기초", 2, "A0")])
+    data.set_profile("2023|스마트인프라공학과|단일전공")
+
+    app = run_app()
+    app.sidebar.radio(key="menu").set_value("졸업 요건").run()
+    assert not app.exception
+    assert [s.value for s in app.selectbox][:3] == [2023, "스마트인프라공학과", "단일전공"]
+    metrics = {m.label: m.value for m in app.metric}
+    assert metrics["졸업 학점"] == "5 / 130" and metrics["미이수 필수 과목"] == "17"
+    button(app, "이번 학기에 열리는 2과목").click().run()
+    assert not app.exception
+    assert app.session_state["menu"] == "시간표 만들기"
+    assert sorted(app.session_state[f"req_{sid}"]) == ["2007886", "2009311"]
+    assert sorted(app.sidebar.multiselect(key=f"req_{sid}").value) == ["2007886", "2009311"]
+
+
+def test_graduation_profile_is_saved(home: Path) -> None:
+    from timetable.userdata import UserDataStore
+
+    app = run_app()
+    app.sidebar.radio(key="menu").set_value("졸업 요건").run()
+    assert not app.exception
+    app.selectbox(key="grad_year").set_value(2026).run()
+    app.selectbox(key="grad_name_2026").set_value("컴퓨터공학과").run()
+    assert not app.exception
+    assert UserDataStore(home).profile().startswith("2026|컴퓨터공학과|")
+    assert {m.label for m in app.metric} >= {"졸업 학점", "남은 학점"}

@@ -82,9 +82,13 @@ PAGE_EDITOR = "내 시간표"
 PAGE_COMPARE = "비교·공강"
 PAGE_AGENDA = "시험·과제 D-day"
 PAGE_GPA = "학점 계산기"
+PAGE_GRADUATION = "졸업 요건"
 PAGE_DATA = "데이터 확인"
-PAGES = (PAGE_GENERATOR, PAGE_EDITOR, PAGE_COMPARE, PAGE_AGENDA, PAGE_GPA, PAGE_DATA)
+PAGES = (PAGE_GENERATOR, PAGE_EDITOR, PAGE_COMPARE, PAGE_AGENDA, PAGE_GPA, PAGE_GRADUATION, PAGE_DATA)
 SHARED_KEY = "shared_timetables"
+#: 표를 스크롤 없이 다 보이게 할 때의 줄 높이(Streamlit 표 기본값)와 여백.
+TABLE_ROW_PX = 35
+TABLE_PAD_PX = 3
 SEARCH_KEY = "search"
 KIND_NAMES = {Category.MAJOR: "전공", Category.GENERAL: "교양", Category.OTHER: "기타"}
 _FILE_UNSAFE = re.compile(r'[\\/:*?"<>|\s]+')
@@ -837,9 +841,13 @@ def gpa_page(ctx: AppContext) -> None:
         column_config={
             "학기": st.column_config.TextColumn(help="예: 2025-1"),
             "과목명": st.column_config.TextColumn(),
+            "과목코드": st.column_config.TextColumn(help="개설강좌의 7자리 과목코드. 있으면 졸업 영역을 정확히 찾습니다."),
             "학점": st.column_config.NumberColumn(min_value=0.0, max_value=config.COURSE_MAX_CREDITS, step=0.5),
             "성적": st.column_config.SelectboxColumn(options=list(GRADE_CHOICES)),
             "구분": st.column_config.SelectboxColumn(options=list(config.GPA_KINDS)),
+            "졸업 영역": st.column_config.SelectboxColumn(
+                options=["", *config.GRADUATION_AREAS], help="비워 두면 '졸업 요건' 메뉴에서 교육과정표로 자동 분류합니다.",
+            ),
             "재이수": st.column_config.CheckboxColumn(),
             "계산 포함": st.column_config.CheckboxColumn(),
         },
@@ -874,7 +882,7 @@ def gpa_page(ctx: AppContext) -> None:
             semester = b.text_input("학기 칸에 넣을 값", value=ctx.sid or "", key="gpa_semester")
             if st.button("과목 불러오기", key="gpa_import"):
                 new = [
-                    GradeRecord(semester, c.name, c.credits, "", KIND_NAMES[c.category])
+                    GradeRecord(semester, c.name, c.credits, "", KIND_NAMES[c.category], code=c.code)
                     for c in sources[label]
                 ]
                 st.session_state["gpa_base"] = [*records, *new]
@@ -905,6 +913,164 @@ def _gpa_sources(ctx: AppContext) -> dict[str, list[Course]]:
     for timetable in ctx.planner.timetables:
         sources[_unique_name(f"저장 · {timetable.name}", list(sources))] = resolve_courses(timetable.courses, ctx.catalog)[0]
     return sources
+
+
+# ---------------------------------------------------------------------------
+# 졸업 요건
+# ---------------------------------------------------------------------------
+
+
+def require_offered(sid: str, codes: list[str]) -> None:
+    """(버튼 콜백) 과목들을 '시간표 만들기'의 반드시 넣을 과목에 더하고 그 메뉴로 간다."""
+    key = f"req_{sid}"
+    current = list(st.session_state.get(key) or [])
+    st.session_state[key] = current + [c for c in codes if c not in current]
+    st.session_state[MENU_KEY] = PAGE_GENERATOR
+    st.session_state["toast"] = f"미이수 필수 과목 {len(codes)}개를 '반드시 넣을 과목'에 넣었습니다."
+
+
+def _choose_requirement(ctx: AppContext):
+    from timetable.curriculum import find_requirement, requirement_years, requirements_for
+
+    saved = find_requirement(ctx.userdata.profile())
+    years = requirement_years()
+    a, b, c = st.columns([1, 3, 2])
+    year = a.selectbox("입학년도", years, index=years.index(saved.year) if saved else 0, key="grad_year")
+    options = requirements_for(year)
+    names = list(dict.fromkeys(r.name for r in options))
+    default_name = saved.name if saved and saved.name in names else (
+        next((n for n in names if n in (st.session_state.get(f"dept_{ctx.sid}") or [])), names[0])
+    )
+    name = b.selectbox("학과(전공)", names, index=names.index(default_name), key=f"grad_name_{year}")
+    variants = [r for r in options if r.name == name]
+    labels = [r.variant or "(구분 없음)" for r in variants]
+    default_variant = labels.index(saved.variant or "(구분 없음)") if saved and saved.name == name and (saved.variant or "(구분 없음)") in labels else 0
+    chosen = c.selectbox("구분", labels, index=default_variant, key=f"grad_variant_{year}_{name}")
+    requirement = variants[labels.index(chosen)]
+    if requirement.key != ctx.userdata.profile():
+        ctx.userdata.set_profile(requirement.key)
+    return requirement
+
+
+def graduation_page(ctx: AppContext) -> None:
+    """졸업 요건 대비 이수 현황: 영역별 필요·이수·예정 학점, 미이수 필수 과목, 이번 학기 개설 여부."""
+    from timetable.curriculum import AREA_LABELS, audit, load_curriculum, with_overrides
+
+    st.header("졸업 요건")
+    st.caption(
+        "국립공주대학교 「2026학년도 적용 교육과정 편람」의 단과대학(학과)별 졸업소요학점 구성표(2021~2026학년도 입학자)와 "
+        "학과 전공과목표·교양 교과목 목록을 자동으로 뽑아 계산합니다. 졸업 사정은 학교 통합정보시스템이 기준이니 참고용으로 쓰세요."
+    )
+    base = _choose_requirement(ctx)
+    overrides = ctx.userdata.requirement_overrides(base.key)
+    requirement = with_overrides(base, overrides)
+    for note in base.notes:
+        st.warning(md(f"편람 원문 확인 필요: {note} (p{base.page})"))
+    curriculum = load_curriculum(requirement)
+    if curriculum is None:
+        st.info("이 학과(전공)의 전공과목표가 편람에 없어 전공 과목 영역은 성적 기록의 '졸업 영역'에서 직접 고르세요.")
+    else:
+        for note in curriculum.notes:
+            st.info(md(note))
+        st.caption(md(f"교육과정표 출처: {curriculum.source}"))
+
+    records, problems = ctx.userdata.gpa_records()
+    for problem in problems:
+        st.warning(problem)
+    planned: list[Course] = []
+    if ctx.semester is not None:
+        use_draft = st.checkbox("편집 중인 '내 시간표'를 이번 학기 예정으로 넣기", value=True, key="grad_use_draft")
+        if use_draft:
+            draft = st.session_state.get(_draft_key(ctx.sid))
+            if draft:
+                recorded = {r.code for r in records if r.code} | {r.name for r in records}
+                planned = [c for c in resolve_courses(draft["courses"], ctx.catalog or {})[0]
+                           if c.code not in recorded and c.name not in recorded]
+    catalog_by_code = {c.code: c for c in ctx.courses}
+    result = audit(records, requirement, curriculum, catalog_by_code, planned)
+
+    cols = st.columns(4)
+    cols[0].metric("졸업 학점", f"{result.graduation_earned:g} / {result.graduation_low}")
+    cols[1].metric("남은 학점", f"{result.remaining:g}")
+    cols[2].metric("수강 예정", f"{result.graduation_planned:g}")
+    cols[3].metric("미이수 필수 과목", f"{len(result.missing_required)}")
+    if not records:
+        st.info("'학점 계산기'에 들은 과목과 성적을 넣으면 여기서 영역별로 셉니다. '내 시간표의 과목 불러오기'로 시작할 수 있습니다.")
+
+    table = pd.DataFrame([
+        {
+            "영역": ("  " if not row.total else "") + row.label,
+            "필요 학점": "-" if row.low is None else (f"{row.low}" if row.high == row.low else f"{row.low}~{row.high or ''}"),
+            "이수": row.earned, "예정": row.planned,
+            "진행": round(100 * min(1.0, row.earned / row.low)) if row.low else (100 if row.low == 0 else None),
+            "상태": row.status,
+        }
+        for row in result.rows
+    ])
+    st.dataframe(table, hide_index=True, height=(len(table) + 1) * TABLE_ROW_PX + TABLE_PAD_PX, column_config={
+        "진행": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d%%"),
+    })
+
+    st.subheader("아직 듣지 않은 필수 과목")
+    if not result.missing_required:
+        st.caption("교육과정표의 필수 과목을 모두 들었거나 수강 예정입니다." if curriculum else "교육과정표가 없어 확인할 수 없습니다.")
+    else:
+        offered = {}
+        for course in result.missing_required:
+            sections = [c for c in ctx.courses if (course.code and c.code == course.code)]
+            offered[course] = sections
+        st.dataframe(pd.DataFrame([
+            {"과목": course.name or "(이름 없음)", "과목코드": course.code, "영역": AREA_LABELS.get(course.area, course.area),
+             "권장 학년-학기": course.when, "학점": course.credits,
+             "이번 학기 개설": f"{len(sections)}개 분반" if sections else ("-" if ctx.semester else "학기 데이터 없음")}
+            for course, sections in offered.items()
+        ]), hide_index=True)
+        codes = sorted({c.code for c, sections in offered.items() if sections})
+        if ctx.semester is not None and codes:
+            st.button(
+                f"이번 학기에 열리는 {len(codes)}과목을 '시간표 만들기'의 반드시 넣을 과목으로", type="primary",
+                on_click=require_offered, args=(ctx.sid, codes), key="grad_require",
+            )
+
+    with st.expander("과목별 영역 분류 보기 (자동 분류는 '학점 계산기'의 졸업 영역 칸에서 고칠 수 있습니다)"):
+        st.dataframe(pd.DataFrame([
+            {"학기": record.semester, "과목명": record.name, "학점": record.credits, "성적": record.grade or "예정",
+             "영역": AREA_LABELS.get(guess.area if guess else record.area, ""),
+             "분류 방법": ("직접 고름" if guess is None else guess.reason + (" (추정)" if guess.estimated else ""))}
+            for record, guess in result.assigned
+        ], columns=["학기", "과목명", "학점", "성적", "영역", "분류 방법"]), hide_index=True)
+
+    if curriculum is not None:
+        with st.expander(f"{curriculum.year}학년도 교육과정표 보기 ({len(curriculum.courses)}과목)"):
+            taken = {r.code for r, _ in result.assigned if r.code} | {r.name for r, _ in result.assigned}
+            st.dataframe(pd.DataFrame([
+                {"권장": c.when, "영역": AREA_LABELS.get(c.area, c.area), "과목": c.name, "과목코드": c.code, "학점": c.credits,
+                 "필수": "필수" if c.required else "", "트랙·비고": " ".join(x for x in (c.track, c.note) if x),
+                 "들음": "✓" if (c.code and c.code in taken) or c.name in taken else ""}
+                for c in sorted(curriculum.courses, key=lambda c: (c.year or 9, c.term or 9, c.area))
+            ]), hide_index=True)
+
+    with st.expander("졸업 요건 값 고치기 (편람 원문과 다를 때)"):
+        frame = pd.DataFrame([
+            {"영역": key, "최소": value[0], "최대": value[1]} for key, value in requirement.values.items()
+        ], columns=["영역", "최소", "최대"])
+        edited = st.data_editor(frame, hide_index=True, disabled=["영역"], key=f"grad_values_{base.key}",
+                                column_config={"최소": st.column_config.NumberColumn(min_value=0, max_value=300, step=1),
+                                               "최대": st.column_config.NumberColumn(min_value=0, max_value=300, step=1,
+                                                                                     help="비우면 '이상'")})
+        a, b = st.columns(2)
+        if a.button("고친 값 저장", key="grad_save_overrides"):
+            new = {}
+            for row in edited.to_dict("records"):
+                low = None if pd.isna(row["최소"]) else int(row["최소"])
+                high = None if pd.isna(row["최대"]) else int(row["최대"])
+                if low is not None and list(base.values.get(row["영역"], (None, None))) != [low, high]:
+                    new[row["영역"]] = [low, high]
+            ctx.userdata.set_requirement_overrides(base.key, new)
+            st.rerun()
+        if overrides and b.button("편람 값으로 되돌리기", key="grad_reset_overrides"):
+            ctx.userdata.set_requirement_overrides(base.key, {})
+            st.rerun()
 
 
 # ---------------------------------------------------------------------------

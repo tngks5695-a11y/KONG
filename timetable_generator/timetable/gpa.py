@@ -29,6 +29,8 @@ class GradeRecord:
     kind: str = config.GPA_KINDS[0]
     retake: bool = False
     include: bool = True
+    code: str = ""  # 과목코드(있으면 졸업 요건 영역을 정확히 찾는다)
+    area: str = ""  # 졸업 요건 영역(config.GRADUATION_AREAS). 빈 값이면 자동 분류
 
     def to_dict(self) -> dict[str, Any]:
         """저장용 사전."""
@@ -51,9 +53,11 @@ def record_from_dict(data: Mapping[str, Any]) -> GradeRecord:
     grade = data.get("grade") if data.get("grade") in GRADE_CHOICES else ""
     kind = data.get("kind") if data.get("kind") in config.GPA_KINDS else config.GPA_KINDS[0]
     include = data.get("include")
+    area = data.get("area") if data.get("area") in config.GRADUATION_AREAS else ""
     return GradeRecord(
         clean_text(data.get("semester")), clean_text(data.get("name")), credits, grade, kind,
         bool(data.get("retake")), True if include is None else bool(include),
+        clean_text(data.get("code")), area,
     )
 
 
@@ -153,10 +157,10 @@ def needed_average(stats: GpaStats, target: float, remaining_credits: float) -> 
 
 def records_frame(records: Sequence[GradeRecord]) -> pd.DataFrame:
     """편집 표에 넣을 기록."""
-    columns = ["학기", "과목명", "학점", "성적", "구분", "재이수", "계산 포함"]
+    columns = ["학기", "과목명", "과목코드", "학점", "성적", "구분", "졸업 영역", "재이수", "계산 포함"]
     rows = [
-        {"학기": r.semester, "과목명": r.name, "학점": r.credits, "성적": r.grade, "구분": r.kind,
-         "재이수": r.retake, "계산 포함": r.include}
+        {"학기": r.semester, "과목명": r.name, "과목코드": r.code, "학점": r.credits, "성적": r.grade, "구분": r.kind,
+         "졸업 영역": r.area, "재이수": r.retake, "계산 포함": r.include}
         for r in records
     ]
     return pd.DataFrame(rows, columns=columns)
@@ -182,6 +186,8 @@ def records_from_frame(frame: pd.DataFrame) -> tuple[list[GradeRecord], list[str
                         "kind": row.get("구분"),
                         "retake": bool(row.get("재이수")) if not pd.isna(row.get("재이수")) else False,
                         "include": bool(row.get("계산 포함")) if not pd.isna(row.get("계산 포함")) else True,
+                        "code": "" if row.get("과목코드") is None or pd.isna(row.get("과목코드")) else row.get("과목코드"),
+                        "area": row.get("졸업 영역") or "",
                     }
                 )
             )
