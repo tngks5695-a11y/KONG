@@ -259,3 +259,29 @@ def test_grade_record_code_and_area_round_trip() -> None:
     assert records_from_frame(odd)[0][0].area == ""  # 모르는 영역은 자동 분류로
     assert set(config.GRADUATION_AREAS) <= set(AREA_LABELS)
     assert pd.isna(pd.NA)
+
+
+# ---------------------------------------------------------------------------
+# Phase 8: 교육과정표에서 체크한 과목 → 학점 계산기 기록
+# ---------------------------------------------------------------------------
+
+
+def test_records_for_courses() -> None:
+    from timetable.curriculum import CurriculumCourse, area_kind, records_for_courses
+
+    english = CurriculumCourse("", "Communication in English(L&R) Ⅰ or Ⅱ", "기초교양필수", 1, 1, 2.0)
+    survey = CurriculumCourse("2009313", "측량및드론공학", "전공필수", 2, 2, None, required=True)
+    unknown = CurriculumCourse("9999999", "학점 모르는 과목", "전공선택", 3, 1, None)
+    elective = CurriculumCourse("", "융합탐색", "일반선택", None, None, 2.0)
+    existing = [GradeRecord("2023-1", "Communication in English(L&R) Ⅱ", 2, "B+")]
+    catalog = {"2009313": make_course("2009313", name="측량및드론공학", credits=3, slots=block(MON, 2, 4))}
+    new, notes = records_for_courses([english, survey, unknown, elective, survey], "2024-1", "A0", existing, catalog)
+    assert [(r.name, r.code, r.credits, r.grade, r.kind, r.area, r.semester) for r in new] == [
+        ("측량및드론공학", "2009313", 3.0, "A0", "전공", "전공필수", "2024-1"),  # 학점은 개설강좌에서
+        ("학점 모르는 과목", "9999999", 0.0, "A0", "전공", "전공선택", "2024-1"),
+        ("융합탐색", "", 2.0, "A0", "기타", "일반선택", "2024-1"),
+    ]
+    assert any("이미 학점 계산기에 있어" in n and n.startswith("Communication") for n in notes)  # Ⅰ or Ⅱ도 같은 과목
+    assert any("0학점으로" in n for n in notes)
+    assert sum("이미 학점 계산기에 있어" in n for n in notes) == 2  # 같은 과목을 두 번 체크해도 한 번만
+    assert (area_kind("균형교양"), area_kind("전공심화"), area_kind("교직")) == ("교양", "전공", "기타")

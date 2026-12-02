@@ -18,6 +18,7 @@ from timetable.mytable import (
     SavedTimetable,
     add_courses,
     addable_courses,
+    check_additions,
     clean_text,
     course_from_dict,
     course_to_dict,
@@ -29,11 +30,13 @@ from timetable.mytable import (
     is_custom,
     make_custom_course,
     next_custom_code,
+    pick_key,
     remove_courses,
     resolve_courses,
     share_file_bytes,
     swap_course,
     swap_options,
+    update_picks,
 )
 from timetable.parser import format_slots
 
@@ -195,6 +198,47 @@ def test_add_remove_swap() -> None:
     assert remove_courses(swapped, [DB.key, ART.key]) == [DS2]
     assert find_conflicts([DS1, DB], OS) == [DS1]
     assert find_conflicts([DS1], DS2) == [DS1]  # 같은 과목
+
+
+def test_same_course_message_says_section() -> None:
+    """같은 과목의 다른 분반을 넣으려 하면 '시간이 겹친다'가 아니라 분반이 둘이라고 알려 준다."""
+    with pytest.raises(ValueError, match="자료구조 02반: 같은 과목의 01반이 이미 있습니다"):
+        add_courses([DS1], [DS2])
+
+
+def test_check_additions_reports_each_problem() -> None:
+    """여러 과목을 한꺼번에 넣기 전 검사: 고른 것끼리 같은 과목·시간 겹침, 학점 상한, 타대학 1과목."""
+    cheap = make_course("H1", name="체육", credits=1, slots=block(SAT, 1, 1))
+    check = check_additions([DB], [DS1, DS2, OS, OCU1, OCU2, ART, cheap, DB], max_credits=13)
+    assert [c.key for c in check.ok] == [DS1.key, OCU1.key, ART.key, cheap.key]
+    reasons = {c.key: reason for c, reason in check.skipped}
+    assert "같은 과목의 01반과 겹칩니다(함께 고른 분반" in reasons[DS2.key]
+    assert "자료구조(월1-3)와(과) 시간이 겹칩니다" in reasons[OS.key]
+    assert "타대학(OCU)" in reasons[OCU2.key]
+    assert reasons[DB.key] == "이미 시간표에 있습니다."
+    assert check.total == 13 and not check.clean
+
+    capped = check_additions([DB], [ART, DS1], max_credits=7)
+    assert [c.key for c in capped.ok] == [ART.key]
+    assert "학점 상한 7학점을 넘습니다(지금까지 6학점 + 3학점)" in capped.skipped[0][1]
+
+    in_table = check_additions([DS1], [DS2])
+    assert "시간표에 있는 분반" in in_table.skipped[0][1]
+    assert check_additions([DS1], [DB]).clean
+
+
+def test_update_picks_keeps_picks_across_tables() -> None:
+    """담은 과목: 표에서 바뀐 체크만 반영하고, 지금 표에 없는 담은 과목은 그대로 둔다."""
+    first = ["A|01", "B|01", "C|01"]
+    picks = update_picks([], first, previous=[], current=[0, 2])
+    assert picks == ["A|01", "C|01"]
+    second = ["D|01", "E|01"]  # 검색어를 바꿔 다른 표
+    picks = update_picks(picks, second, previous=[], current=[1])
+    assert picks == ["A|01", "C|01", "E|01"]
+    picks = update_picks(picks, first, previous=[0, 2], current=[2])  # 처음 표로 돌아와 A를 해제
+    assert picks == ["C|01", "E|01"]
+    assert update_picks(picks, first, previous=[2], current=[2, 9]) == picks  # 범위 밖 행 번호는 무시
+    assert pick_key(DS1) == "A100|01"
 
 
 def test_credit_summary() -> None:

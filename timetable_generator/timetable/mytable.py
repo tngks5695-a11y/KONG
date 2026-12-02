@@ -387,6 +387,15 @@ def swap_options(
     return options
 
 
+def _clash_message(course: Course, clashes: Sequence[Course]) -> str:
+    """더할 수 없는 이유: 같은 과목의 다른 분반이면 그렇게, 아니면 무엇과 시간이 겹치는지."""
+    same = [c for c in clashes if c.code == course.code]
+    if same:
+        return f"{course.name} {course.section}반: 같은 과목의 {same[0].section}반이 이미 있습니다(분반은 하나만)."
+    names = ", ".join(f"{c.name}({format_slots(c.slots) or c.time_status.value})" for c in clashes)
+    return f"{course.name}은(는) {names}와(과) 겹칩니다."
+
+
 def add_courses(current: Sequence[Course], new: Iterable[Course]) -> list[Course]:
     """강좌를 더한다.
 
@@ -399,9 +408,90 @@ def add_courses(current: Sequence[Course], new: Iterable[Course]) -> list[Course
             continue
         clashes = find_conflicts(result, course)
         if clashes:
-            names = ", ".join(f"{c.name}({format_slots(c.slots) or c.time_status.value})" for c in clashes)
-            raise ValueError(f"{course.name}은(는) {names}와(과) 겹칩니다.")
+            raise ValueError(_clash_message(course, clashes))
         result.append(course)
+    return result
+
+
+@dataclass(frozen=True)
+class AdditionCheck:
+    """여러 강좌를 한꺼번에 더하기 전 검사 결과.
+
+    Attributes:
+        ok: 고른 순서대로 더해도 되는 강좌(앞에서 받은 강좌와도 겹치지 않음).
+        skipped: 더하면 안 되는 강좌와 이유.
+        total: 지금 시간표에 ok를 더한 총 학점.
+    """
+
+    ok: tuple[Course, ...]
+    skipped: tuple[tuple[Course, str], ...]
+    total: float
+
+    @property
+    def clean(self) -> bool:
+        """고른 강좌를 모두 더할 수 있는지."""
+        return not self.skipped
+
+
+def check_additions(
+    current: Sequence[Course], picked: Iterable[Course], max_credits: float | None = None
+) -> AdditionCheck:
+    """고른 강좌를 차례로 검사한다: 이미 있음, 같은 과목 다른 분반(시간표 안·고른 것끼리), 시간 겹침,
+    타대학(OCU) 학기당 1과목, 학점 상한. 문제없는 강좌만 ok에 모은다."""
+    accepted = list(current)
+    total = sum(c.credits for c in current)
+    ok: list[Course] = []
+    skipped: list[tuple[Course, str]] = []
+    for course in picked:
+        if any(c.key == course.key for c in accepted):
+            if not any(c.key == course.key for c in ok):
+                skipped.append((course, "이미 시간표에 있습니다."))
+            continue
+        same = next((c for c in accepted if c.code == course.code), None)
+        if same is not None:
+            where = "함께 고른" if same in ok else "시간표에 있는"
+            skipped.append((course, f"같은 과목의 {same.section}반과 겹칩니다({where} 분반, 분반은 하나만)."))
+            continue
+        clashes = [c for c in accepted if c.conflicts_with(course) or course.conflicts_with(c)]
+        if clashes:
+            names = ", ".join(f"{c.name}({format_slots(c.slots) or c.time_status.value})" for c in clashes)
+            skipped.append((course, f"{names}와(과) 시간이 겹칩니다."))
+            continue
+        if is_ocu(course) and any(is_ocu(c) for c in accepted):
+            skipped.append((course, f"타대학(OCU) 과목은 학기당 1과목({config.REG_OCU_MAX_CREDITS:g}학점)까지입니다."))
+            continue
+        if max_credits is not None and total + course.credits > max_credits:
+            skipped.append((course, f"학점 상한 {max_credits:g}학점을 넘습니다(지금까지 {total:g}학점 + {course.credits:g}학점)."))
+            continue
+        accepted.append(course)
+        ok.append(course)
+        total += course.credits
+    return AdditionCheck(tuple(ok), tuple(skipped), total)
+
+
+def pick_key(course: Course) -> str:
+    """담은 과목 목록에 쓰는 강좌 키 "과목코드|분반"."""
+    return f"{course.code}|{course.section}"
+
+
+def update_picks(
+    picks: Sequence[str], shown: Sequence[str], previous: Iterable[int], current: Iterable[int]
+) -> list[str]:
+    """표의 체크가 바뀐 만큼만 담은 목록을 고친다(검색어를 바꿔 표가 달라져도 담은 강좌는 남는다).
+
+    Args:
+        picks: 지금까지 담은 키(순서 유지).
+        shown: 표의 행 순서대로 강좌 키.
+        previous: 바뀌기 전 체크한 행 번호.
+        current: 지금 체크한 행 번호.
+    """
+    before = {shown[i] for i in previous if 0 <= i < len(shown)}
+    after = {shown[i] for i in current if 0 <= i < len(shown)}
+    result = [key for key in picks if not (key in before and key not in after)]
+    for index in sorted({i for i in current if 0 <= i < len(shown)}):
+        key = shown[index]
+        if key not in before and key not in result:
+            result.append(key)
     return result
 
 

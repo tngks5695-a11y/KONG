@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 import streamlit as st
@@ -44,6 +46,7 @@ from timetable.app_pages import (  # noqa: E402
     read_share_link,
     save_new_timetable,
 )
+from timetable.app_pick import MARK_DONE, apply_mark, catalog_section  # noqa: E402
 from timetable.catalog import (  # noqa: E402
     ROLE_AREAS,
     ROLE_COURSES,
@@ -54,17 +57,29 @@ from timetable.catalog import (  # noqa: E402
     inspect_file,
     semester_from_label,
 )
+from timetable.curriculum import find_requirement  # noqa: E402
 from timetable.exporter import export_combinations  # noqa: E402
 from timetable.filters import FilterOptions, apply_filters  # noqa: E402
 from timetable.importers import SUPPORTED_EXTENSIONS, hwp_reader_available  # noqa: E402
 from timetable.loader import auto_map_columns  # noqa: E402
+from timetable.models import Course  # noqa: E402
 from timetable.mytable import course_to_dict  # noqa: E402
+from timetable.profile import (  # noqa: E402
+    MyInfo,
+    admission_years,
+    completed_codes,
+    default_grades,
+    grade_for,
+    max_grade_of,
+    offered_for_requirement,
+)
 from timetable.scorer import ScoreOptions, Scorer  # noqa: E402
 from timetable.solver import SolverOptions, solve  # noqa: E402
 from timetable.userdata import UserDataStore  # noqa: E402
 from timetable.views import (  # noqa: E402
     alternatives_frame,
     combination_courses_frame,
+    combination_matches,
     course_options,
     credit_warnings,
     department_options,
@@ -74,6 +89,7 @@ from timetable.views import (  # noqa: E402
     semester_signature,
     timetable_html,
 )
+from timetable.widgets import FILTER_KEY_PARTS, GRADE_CHOICES, init_state, search_kwargs, supports  # noqa: E402
 
 MOCK_PATH = PROJECT_ROOT / "data" / config.MOCK_SMALL_FILENAME
 NONE_COLUMN = "(없음)"
@@ -283,7 +299,7 @@ def condition_defaults() -> dict:
         "max_online": config.DEFAULT_MAX_ONLINE_COURSES, "max_general": 0.0, "max_courses": 0,
         "cons_mode": config.DEFAULT_CONSECUTIVE_MODE, "max_run": config.DEFAULT_MAX_CONSECUTIVE,
         "lunch": list(config.LUNCH_PERIODS), "early": list(config.EARLY_PERIODS), "top_k": config.DEFAULT_TOP_K,
-        "timeout": int(config.DEFAULT_TIMEOUT_SEC), "merge": "layout",
+        "timeout": int(config.DEFAULT_TIMEOUT_SEC), "merge": "layout", "result_query": "",
     }
     defaults.update({f"w_{key}": float(config.DEFAULT_SCORE_WEIGHTS[key]) for key in config.SCORE_KEYS})
     return defaults
@@ -291,36 +307,110 @@ def condition_defaults() -> dict:
 
 #: 학기마다 따로 두는 조건 위젯 키 앞부분(뒤에 학기 id).
 SEMESTER_KEY_PREFIXES = ("dept_", "req_", "pin_", "exc_", "done_", "camp_", "areas_")
+#: 메뉴를 옮겨도 남겨 둘 표 칸 키 앞부분: 내 시간표 '넣을 수 있는 과목'(add)·시간표 만들기 '개설강좌 표'(cat)의
+#: 학과·학년·이수구분·검색, 내 시간표 학점 상한, 교체 후보의 이수구분 체크.
+TABLE_KEY_PREFIXES = tuple(f"{table}{part}" for table in ("add", "cat") for part in FILTER_KEY_PARTS) + (
+    "add_max_", "swap_same_",
+)
+#: 메뉴를 옮겨도 남겨 둘 그 밖의 위젯 키(기본값이 저장된 내 정보에서 오는 것).
+OTHER_KEPT_KEYS = ("admission_year",)
 
 
 def keep_widget_state() -> None:
     """보이지 않는 메뉴의 조건 값이 지워지지 않게 다시 적어 둔다(Streamlit 권장 방법)."""
-    keys = set(condition_defaults())
+    keys = set(condition_defaults()) | set(OTHER_KEPT_KEYS)
     for key in list(st.session_state.keys()):
-        if key in keys or key.startswith(SEMESTER_KEY_PREFIXES):
+        if key in keys or key.startswith(SEMESTER_KEY_PREFIXES + TABLE_KEY_PREFIXES):
             st.session_state[key] = st.session_state[key]
 
 
-def _state(key: str, default: object, options: list | None = None) -> None:
-    """위젯 키의 세션 값을 준비한다(없으면 기본값, 목록이면 지금 고를 수 있는 값만 남김)."""
-    if key not in st.session_state:
-        st.session_state[key] = default
-    elif options is not None and isinstance(st.session_state[key], list):
-        allowed = set(options)
-        st.session_state[key] = [v for v in st.session_state[key] if v in allowed]
+def default_departments(info: MyInfo, depts: list[str], requirement_key: str) -> list[str]:
+    """학과 칸의 처음 값: 저장한 내 학과 → '졸업 요건'에서 고른 학과(전공)에 맞는 개설학과 → 비움."""
+    saved = [d for d in info.departments if d in depts]
+    if saved:
+        return saved
+    requirement = find_requirement(requirement_key)
+    return offered_for_requirement(requirement, depts) if requirement else []
 
 
-def conditions_section(data: CatalogData, courses: list) -> dict:
-    """탐색 조건 위젯. 반환: 조건 값 사전. courses는 학기 강좌 + 직접 추가한 강좌."""
+def on_admission_change(userdata: UserDataStore, sid: str, max_grade: int) -> None:
+    """(콜백) 입학년도를 저장하고 학년을 그 기준으로 맞춘다."""
+    year = st.session_state.get("admission_year")
+    userdata.set_my_info(replace(userdata.my_info(), admission_year=year))
+    grade = grade_for(year, sid, max_grade)
+    if grade is not None:
+        st.session_state["grades"] = [grade]
+
+
+def remember_conditions(userdata: UserDataStore, info: MyInfo, sid: str, departments: list[str], grades: list[int]) -> None:
+    """고른 학과·학년이 저장한 내 정보와 다르면 저장한다(새로고침해도 남게)."""
+    updated = replace(info, departments=tuple(departments), grades=tuple(sorted(grades)), grades_semester=sid)
+    if updated != info:
+        userdata.set_my_info(updated)
+
+
+def add_completed(sid: str, codes: list[str]) -> None:
+    """(콜백) 과목들을 '이미 들은 과목'에 넣는다(반드시 넣을·뺄 과목에서는 뺀다)."""
+    apply_mark(st.session_state, sid, MARK_DONE, codes)
+    st.session_state["toast"] = f"학점 계산기에서 {len(codes)}과목을 '이미 들은 과목'에 넣었습니다."
+
+
+def _completed_import(userdata: UserDataStore, sid: str, courses: list[Course], completed: list[str]) -> None:
+    records, _ = userdata.gpa_records()
+    found = completed_codes(records, courses)
+    missing = [code for code in found if code not in completed]
+    if missing:
+        # 키를 'done_'으로 시작하지 않게 한다(keep_widget_state가 그 앞부분을 다시 적는데 버튼 값은 적을 수 없음).
+        st.button(f"학점 계산기에서 학점을 딴 과목 불러오기 ({len(missing)}과목)", key=f"import_completed_{sid}",
+                  on_click=add_completed, args=(sid, missing),
+                  help="학점 계산기 기록 중 성적이 있고 F·NP가 아닌 과목을, 과목코드(없으면 과목명)로 이번 학기 강좌와 맞춥니다.")
+    elif found:
+        st.caption("학점 계산기에서 학점을 딴 이번 학기 과목은 모두 들어 있습니다.")
+
+
+def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore) -> dict:
+    """탐색 조건 위젯. 반환: 조건 값 사전. courses는 학기 강좌 + 직접 추가한 강좌.
+
+    학과·학년·입학년도는 내 정보(settings.json)에 저장해 새로고침하거나 다시 열어도 그대로 나온다.
+    """
     sid = data.semester.id
-    for key, default in condition_defaults().items():
-        _state(key, default)
-    st.sidebar.header("2. 내 조건")
+    stored = userdata.my_info()
+    info = stored
+    requirement = find_requirement(userdata.profile())
+    if info.admission_year is None and requirement is not None:  # 처음 값으로 '졸업 요건'에서 고른 입학년도를 쓴다
+        info = replace(info, admission_year=requirement.year)
     depts = department_options(courses)
+    if f"dept_{sid}" not in st.session_state:
+        st.session_state[f"dept_{sid}"] = default_departments(info, depts, userdata.profile())
+    init_state(f"dept_{sid}", [], depts)
+    if "admission_year" not in st.session_state:
+        st.session_state["admission_year"] = info.admission_year
+    if "grades" not in st.session_state:
+        st.session_state["grades"] = default_grades(info, sid, max_grade_of(courses, st.session_state[f"dept_{sid}"]))
+    for key, default in condition_defaults().items():
+        init_state(key, default)
+    st.sidebar.header("2. 내 조건")
     values: dict = {}
-    _state(f"dept_{sid}", [], depts)
-    values["departments"] = st.sidebar.multiselect("학과(개설학과)", depts, key=f"dept_{sid}")
-    values["grades"] = st.sidebar.multiselect("학년", [1, 2, 3, 4, 5, 6], key="grades")
+    values["departments"] = st.sidebar.multiselect(
+        "학과(개설학과)", depts, key=f"dept_{sid}", help="학과 이름 일부를 입력해 찾고 눌러서 고르세요. 여러 개 고를 수 있습니다.",
+        **search_kwargs(placeholder="학과 이름을 입력해 찾기"),
+    )
+    max_grade = max_grade_of(courses, values["departments"])
+    years = [None, *admission_years(date.today().year, st.session_state.get("admission_year"))]
+    year = st.sidebar.selectbox(
+        "입학년도", years, format_func=lambda y: "선택 안 함" if y is None else f"{y}년", key="admission_year",
+        on_change=on_admission_change, args=(userdata, sid, max_grade),
+        help="고르면 이번 학기 학년을 맞춰 주고 다음에 열 때도 기억합니다.",
+    )
+    values["grades"] = st.sidebar.multiselect(
+        "학년", GRADE_CHOICES, key="grades", help="전공 과목의 대상학년(교양은 학년과 상관없음).",
+        **search_kwargs(placeholder="비우면 모든 학년"),
+    )
+    computed = grade_for(year, sid, max_grade)
+    if computed is not None:
+        differs = "" if values["grades"] == [computed] else " · 지금 고른 학년과 다릅니다"
+        st.sidebar.caption(f"{year}년 입학이면 이번 학기 {computed}학년입니다(휴학·편입이면 직접 고치세요){differs}.")
+    remember_conditions(userdata, stored, sid, values["departments"], values["grades"])
     values["credits"] = st.sidebar.slider(
         "학점 범위", 1.0, float(config.REG_MAX_WITH_CARRYOVER), step=CREDIT_STEP, key="credits",
     )
@@ -328,29 +418,40 @@ def conditions_section(data: CatalogData, courses: list) -> dict:
         st.sidebar.warning(warning)
     values["min_major"] = st.sidebar.number_input("전공 최소 학점", 0.0, 24.0, step=CREDIT_STEP, key="min_major")
     values["free_days"] = st.sidebar.multiselect(
-        "공강 요일", WEEKDAYS, format_func=lambda d: config.DAYS[d], key="free_days"
+        "공강 요일", WEEKDAYS, format_func=lambda d: config.DAYS[d], key="free_days", **search_kwargs(placeholder="없음"),
     )
-    values["avoid"] = st.sidebar.multiselect("피하고 싶은 교시", ALL_PERIODS, format_func=period_label, key="avoid")
+    values["avoid"] = st.sidebar.multiselect(
+        "피하고 싶은 교시", ALL_PERIODS, format_func=period_label, key="avoid", **search_kwargs(placeholder="없음"),
+    )
 
-    options = course_options(courses)
+    options = course_options(courses, values["departments"])
+    pick = search_kwargs(placeholder="과목명·코드·교수 입력")
     with st.sidebar.expander("과목 지정 (필수·제외·기이수)"):
-        _state(f"req_{sid}", [], list(options))
-        values["required"] = st.multiselect("반드시 넣을 과목", list(options), format_func=options.get, key=f"req_{sid}")
+        st.caption("본문의 '개설강좌 표'에서 체크해서 넣을 수도 있습니다.")
+        init_state(f"req_{sid}", [], list(options))
+        values["required"] = st.multiselect(
+            "반드시 넣을 과목", list(options), format_func=options.get, key=f"req_{sid}", **pick,
+        )
         pinned = {}
+        names = {c.code: c.name for c in courses}
         for code in values["required"]:
             sections = section_options(courses, code)
             if len(sections) > 1:
-                _state(f"pin_{sid}_{code}", list(sections), list(sections))
+                init_state(f"pin_{sid}_{code}", list(sections), list(sections))
                 picked = st.multiselect(
-                    f"{options[code]} 분반", list(sections), format_func=sections.get, key=f"pin_{sid}_{code}",
+                    f"{names.get(code, code)}({code}) 분반", list(sections), format_func=sections.get,
+                    key=f"pin_{sid}_{code}", **search_kwargs(placeholder="비우면 모든 분반"),
                 )
                 if picked and len(picked) < len(sections):
                     pinned[code] = frozenset(picked)
         values["pinned"] = pinned
-        _state(f"exc_{sid}", [], list(options))
-        _state(f"done_{sid}", [], list(options))
-        values["excluded"] = st.multiselect("뺄 과목", list(options), format_func=options.get, key=f"exc_{sid}")
-        values["completed"] = st.multiselect("이미 들은 과목", list(options), format_func=options.get, key=f"done_{sid}")
+        init_state(f"exc_{sid}", [], list(options))
+        init_state(f"done_{sid}", [], list(options))
+        values["excluded"] = st.multiselect("뺄 과목", list(options), format_func=options.get, key=f"exc_{sid}", **pick)
+        values["completed"] = st.multiselect(
+            "이미 들은 과목", list(options), format_func=options.get, key=f"done_{sid}", **pick,
+        )
+        _completed_import(userdata, sid, courses, values["completed"])
 
     with st.sidebar.expander("후보 범위 (캠퍼스·야간·교양 등)"):
         campuses = sorted({c.campus for c in courses if c.campus})
@@ -358,8 +459,10 @@ def conditions_section(data: CatalogData, courses: list) -> dict:
         if values["campus_auto"]:
             values["campuses"] = []
         else:
-            _state(f"camp_{sid}", campuses, campuses)
-            values["campuses"] = st.multiselect("허용 캠퍼스", campuses, key=f"camp_{sid}")
+            init_state(f"camp_{sid}", campuses, campuses)
+            values["campuses"] = st.multiselect(
+                "허용 캠퍼스", campuses, key=f"camp_{sid}", **search_kwargs(placeholder="캠퍼스 선택"),
+            )
         values["night"] = st.radio("야간 강좌", list(NIGHT_MODES), format_func=NIGHT_MODES.get, horizontal=True, key="night")
         values["include_general"] = st.checkbox("교양 포함", key="inc_general")
         values["include_other"] = st.checkbox("일반선택·교직 등 포함", key="inc_other")
@@ -370,8 +473,10 @@ def conditions_section(data: CatalogData, courses: list) -> dict:
         values["max_courses"] = st.number_input("최대 과목 수 (0이면 제한 없음)", 0, 12, key="max_courses")
         areas = sorted(set(data.areas.values()))
         if areas:
-            _state(f"areas_{sid}", [], areas)
-            values["areas"] = st.multiselect("교양영역(비우면 전체)", areas, key=f"areas_{sid}")
+            init_state(f"areas_{sid}", [], areas)
+            values["areas"] = st.multiselect(
+                "교양영역(비우면 전체)", areas, key=f"areas_{sid}", **search_kwargs(placeholder="비우면 모든 영역"),
+            )
         else:
             values["areas"] = []
 
@@ -389,8 +494,11 @@ def conditions_section(data: CatalogData, courses: list) -> dict:
         values["max_run"] = st.number_input("허용 연속 교시 N", 1, 8, key="max_run")
         values["lunch"] = st.multiselect(
             "점심시간 교시(하나라도 비면 점심 가능)", ALL_PERIODS, format_func=period_label, key="lunch",
+            **search_kwargs(placeholder="없음"),
         )
-        values["early"] = st.multiselect("이른 수업 교시", ALL_PERIODS, format_func=period_label, key="early")
+        values["early"] = st.multiselect(
+            "이른 수업 교시", ALL_PERIODS, format_func=period_label, key="early", **search_kwargs(placeholder="없음"),
+        )
 
     st.sidebar.header("4. 결과")
     values["top_k"] = st.sidebar.number_input("결과 개수", 1, MAX_TOP_K, key="top_k")
@@ -479,9 +587,20 @@ def results_tab(data: CatalogData, search: dict, root: str) -> None:
         st.info("조건을 만족하는 시간표가 없습니다. 위 안내를 보고 조건을 조정해 주세요.")
         return
     st.subheader("점수순 시간표")
-    st.dataframe(results_frame(combos), hide_index=True)
+    query = st.text_input(
+        "결과에서 찾기 (과목명·교수·과목코드)", key="result_query",
+        help="띄어 쓴 낱말이 모두 들어간 시간표만 보여 줍니다. 예: '자료구조 운영체제'는 두 과목이 다 있는 시간표.",
+    )
+    ranks = [r for r in range(1, len(combos) + 1) if combination_matches(combos[r - 1], query)]
+    if not ranks:
+        st.info(f"'{md(query)}'이(가) 들어간 시간표가 결과 {len(combos)}개 중에 없습니다. 찾을 말을 바꾸거나 지워 주세요.")
+        export_section(data, combos)
+        return
+    if query.strip():
+        st.caption(f"결과 {len(combos)}개 중 {len(ranks)}개")
+    st.dataframe(results_frame([combos[r - 1] for r in ranks], ranks), hide_index=True)
     rank = st.selectbox(
-        "자세히 볼 시간표", list(range(1, len(combos) + 1)),
+        "자세히 볼 시간표", ranks,
         format_func=lambda r: f"{r}위 · {combos[r - 1].score:.2f}점 · {combos[r - 1].credits:g}학점",
     )
     combo = combos[rank - 1]
@@ -510,10 +629,17 @@ def results_tab(data: CatalogData, search: dict, root: str) -> None:
         "내 시간표로 저장", on_click=save_new_timetable, args=(root, sid, snapshots, f"결과 {rank}위"),
         key=f"save_result_{rank}",
     )
+    export_section(data, combos, ranks)
+
+
+def export_section(data: CatalogData, combos: list, ranks: list[int] | None = None) -> None:
+    """결과를 엑셀로 내보내기(처음 값: 보이는 결과의 앞 EXPORT_DEFAULT_COUNT개)."""
     st.subheader("엑셀로 내보내기")
-    picked = st.multiselect(
-        "내보낼 시간표", list(range(1, len(combos) + 1)),
-        default=list(range(1, min(EXPORT_DEFAULT_COUNT, len(combos)) + 1)), format_func=lambda r: f"{r}위",
+    shown = ranks or list(range(1, len(combos) + 1))
+    extra = {"placeholder": "내보낼 시간표 고르기"} if supports("multiselect", "placeholder") else {}
+    picked = st.multiselect(  # 여기서는 '전부 선택' 줄이 쓸모 있어 그대로 둔다
+        "내보낼 시간표", list(range(1, len(combos) + 1)), default=shown[:EXPORT_DEFAULT_COUNT],
+        format_func=lambda r: f"{r}위", **extra,
     )
     if picked:
         picked = sorted(picked)
@@ -557,7 +683,7 @@ def generator_page(ctx: AppContext, root: str) -> None:
     data = ctx.data
     courses = list(ctx.courses)
     semester = ctx.semester
-    values = conditions_section(data, courses)
+    values = conditions_section(data, courses, ctx.userdata)
     if st.sidebar.button("시간표 만들기", type="primary"):
         try:
             custom = frozenset(c.code for c in ctx.planner.custom_courses)
@@ -580,6 +706,8 @@ def generator_page(ctx: AppContext, root: str) -> None:
     if not search:
         st.info("왼쪽에서 학과·학년·학점 등 조건을 고르고 **시간표 만들기**를 누르세요. 결과에서 마음에 드는 시간표를 "
                 "골라 **편집하기**를 누르면 과목을 더하거나 바꿀 수 있습니다.")
+    catalog_section(ctx, expanded=not search)
+    if not search:
         return
     if search["values"] != values_key(values):
         st.caption("조건이 바뀌었습니다. 아래 결과는 이전 조건입니다. **시간표 만들기**를 다시 누르세요.")

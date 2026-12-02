@@ -44,6 +44,7 @@ from timetable.mytable import (
     SharedTimetable,
     add_courses,
     addable_courses,
+    check_additions,
     course_to_dict,
     credit_summary,
     decode_share,
@@ -51,17 +52,20 @@ from timetable.mytable import (
     encode_share,
     make_custom_course,
     next_custom_code,
+    pick_key,
     remove_courses,
     resolve_courses,
     share_file_bytes,
     swap_course,
     swap_options,
+    update_picks,
 )
 from timetable.parser import TimeParseError, format_slots, parse_time
 from timetable.scorer import Scorer
 from timetable.solver import Combination
 from timetable.userdata import Planner, UserDataStore
 from timetable.views import (
+    CourseFilter,
     candidate_frame,
     canvas_height,
     canvas_layout,
@@ -70,11 +74,13 @@ from timetable.views import (
     course_matrix,
     courses_frame,
     courses_timetable_html,
-    department_options,
+    hidden_by_filter,
     printable_html,
+    table_order,
     timetable_canvas_html,
     timetable_warnings,
 )
+from timetable.widgets import course_filter_widgets, init_state, search_kwargs, selection_default_kwargs
 
 MENU_KEY = "menu"
 PAGE_GENERATOR = "시간표 만들기"
@@ -358,64 +364,93 @@ def _remove_section(ctx: AppContext, draft: dict, courses: list[Course]) -> None
         st.rerun()
 
 
-def _candidate_filters(ctx: AppContext, prefix: str) -> tuple[Callable[[Course], bool], float]:
-    """후보 필터 위젯(학과·이수구분·검색·학점 상한). 반환: (통과 함수, 학점 상한)."""
-    sid = ctx.sid
-    chosen_depts = st.session_state.get(f"dept_{sid}") or []
-    depts = department_options(ctx.courses)
-    a, b, c, d = st.columns([3, 2, 3, 2])
-    pick_depts = a.multiselect("전공 과목 학과", depts, default=[x for x in chosen_depts if x in depts],
-                               key=f"{prefix}_depts_{sid}", help="비우면 모든 학과")
-    kinds = b.multiselect("이수구분", list(KIND_NAMES.values()), default=["전공", "교양"], key=f"{prefix}_kinds_{sid}")
-    query = c.text_input("검색 (과목명·교수·코드)", key=f"{prefix}_query_{sid}").strip().lower()
+def _credit_cap(sid: str) -> float:
+    """내 시간표의 학점 상한 칸(처음 값은 '시간표 만들기'의 학점 범위 위쪽)."""
     default_max = float(st.session_state.get("credits", (0, config.REG_MAX_CREDITS))[1])
-    max_credits = d.number_input("학점 상한", 1.0, float(config.REG_MAX_WITH_CARRYOVER), default_max, 0.5,
-                                 key=f"{prefix}_max_{sid}")
-    allowed = {k for k, v in KIND_NAMES.items() if v in kinds}
-
-    def keep(course: Course) -> bool:
-        if course.category not in allowed:
-            return False
-        if course.category is Category.MAJOR and pick_depts and course.dept not in pick_depts:
-            return False
-        if query:
-            text = f"{course.name} {course.professor} {course.code} {course.dept} {course.area}".lower()
-            return query in text
-        return True
-
-    return keep, float(max_credits)
+    init_state(f"add_max_{sid}", default_max)
+    left, _ = st.columns([1, 3])
+    value = left.number_input("학점 상한", 1.0, float(config.REG_MAX_WITH_CARRYOVER), step=0.5, key=f"add_max_{sid}",
+                              help="이 학점을 넘는 강좌는 후보에서 빼고, 담은 과목을 더할 때도 이 상한을 지킵니다.")
+    return float(value)
 
 
-def _add_section(ctx: AppContext, draft: dict, courses: list[Course]) -> Callable[[Course], bool]:
-    """넣을 수 있는 과목 표와 추가 버튼. 반환: 고른 필터(교체 후보에도 쓴다)."""
+def _bump(key: str) -> None:
+    st.session_state[key] = st.session_state.get(key, 0) + 1
+
+
+def _picks_changed(sid: str, picks: list[str], *, table: bool) -> None:
+    """담은 과목을 바꾼다. 표에서 바꾼 것이 아니면 표를 새로 그려 체크 표시를 맞춘다."""
+    st.session_state[f"picks_{sid}"] = picks
+    _bump(f"picks_view_ver_{sid}")
+    if not table:
+        _bump(f"picks_table_ver_{sid}")
+
+
+def _add_section(ctx: AppContext, draft: dict, courses: list[Course]) -> CourseFilter:
+    """넣을 수 있는 과목 표, 담은 과목, 추가 전 검사. 반환: 고른 필터(교체 후보에도 쓴다)."""
     sid = ctx.sid
     st.subheader("넣을 수 있는 과목")
-    st.caption("지금 시간표와 시간이 겹치지 않고, 같은 과목이 없고, 학점 상한 안에 들어가는 강좌입니다. 표에서 고른 뒤 추가하세요.")
-    keep, max_credits = _candidate_filters(ctx, "add")
-    order = {Category.MAJOR: 0, Category.GENERAL: 1, Category.OTHER: 2}
-    candidates = sorted(
-        (c for c in addable_courses(courses, ctx.courses, max_credits) if keep(c)),
-        key=lambda c: (order[c.category], c.name, c.section),
-    )
+    st.caption("지금 시간표와 시간이 겹치지 않고, 같은 과목이 없고, 학점 상한 안에 들어가는 강좌입니다. 체크한 강좌는 "
+               "'담은 과목'에 모이고 검색어를 바꿔도 남습니다. 다 고른 뒤 추가하세요.")
+    keep = course_filter_widgets(ctx.courses, sid, "add", departments=list(st.session_state.get(f"dept_{sid}") or []),
+                                 grades=list(st.session_state.get("grades") or []))
+    max_credits = _credit_cap(sid)
+    addable = addable_courses(courses, ctx.courses, max_credits)
+    candidates = sorted((c for c in addable if keep(c)), key=table_order)
     shown = candidates[: config.EDITOR_CANDIDATE_ROWS]
     more = f" (앞 {len(shown)}개만 보입니다. 검색으로 좁히세요)" if len(candidates) > len(shown) else ""
-    st.caption(f"후보 {len(candidates):,}개{more}")
+    hidden = hidden_by_filter(addable, keep)
+    hint = f" · 학과·학년 조건을 빼면 {hidden}개가 더 있습니다(위 칸을 비워 보세요)" if hidden else ""
+    st.caption(f"후보 {len(candidates):,}개{more}{hint}")
     total = sum(c.credits for c in courses)
     if not candidates and total >= max_credits:
         st.info(f"지금 {total:g}학점으로 학점 상한({max_credits:g}학점)이 찼습니다. 상한을 올리거나 아래 "
                 "'바꿀 수 있는 과목'에서 바꿔 보세요.")
-    fingerprint = zlib.crc32("|".join(f"{c.code}-{c.section}" for c in shown).encode("utf-8"))
+
+    by_key = {pick_key(c): c for c in ctx.courses}
+    picks = [k for k in st.session_state.get(f"picks_{sid}", []) if k in by_key]
+    shown_keys = [pick_key(c) for c in shown]
+    default_rows = [i for i, key in enumerate(shown_keys) if key in picks]
+    fingerprint = zlib.crc32("|".join(shown_keys).encode("utf-8"))
+    table_key = f"add_table_{sid}_{draft['version']}_{fingerprint}_{st.session_state.get(f'picks_table_ver_{sid}', 0)}"
     event = st.dataframe(candidate_frame(shown), hide_index=True, on_select="rerun", selection_mode="multi-row",
-                         key=f"add_table_{sid}_{draft['version']}_{fingerprint}")
-    picked = [shown[i] for i in selected_rows(event) if i < len(shown)]
-    if st.button(f"선택한 과목 추가 ({len(picked)}개)", type="primary", disabled=not picked, key=f"add_{sid}"):
-        try:
-            updated = add_courses(courses, picked)
-        except ValueError as error:
-            st.error(md(error))
-        else:
-            set_draft_courses(sid, [course_to_dict(c) for c in updated])
-            st.rerun()
+                         key=table_key, **selection_default_kwargs(default_rows))
+    rows = selected_rows(event)
+    previous = st.session_state.setdefault(f"picks_prev_{sid}", {})
+    if table_key not in previous:  # 새로 그린 표: 처음 체크 상태를 기억해 두고 바뀐 것만 반영한다
+        applied = default_rows if selection_default_kwargs(default_rows) else []
+        previous.clear()
+        previous[table_key] = rows or applied
+    elif previous[table_key] != rows:
+        picks = update_picks(picks, shown_keys, previous[table_key], rows)
+        previous[table_key] = rows
+        _picks_changed(sid, picks, table=True)
+
+    view_key = f"picks_view_{sid}_{st.session_state.get(f'picks_view_ver_{sid}', 0)}"
+    kept = st.multiselect(
+        "담은 과목", picks, default=picks, format_func=lambda k: course_label(by_key[k]), key=view_key,
+        help="표에서 체크한 강좌가 모입니다. × 로 뺄 수 있습니다.",
+        **search_kwargs(placeholder="표에서 체크한 강좌가 여기에 모입니다"),
+    )
+    if kept != picks:
+        _picks_changed(sid, list(kept), table=False)
+        st.rerun()
+    check = check_additions(courses, [by_key[k] for k in picks], max_credits)
+    for course, reason in check.skipped:
+        st.warning(md(f"{course.name} {course.section}반: {reason}"))
+    if picks:
+        added = sum(c.credits for c in check.ok)
+        st.caption(f"담은 과목 {len(picks)}개 중 {len(check.ok)}개({added:g}학점)를 넣을 수 있습니다 → 넣으면 총 "
+                   f"{check.total:g}학점 (상한 {max_credits:g}학점)")
+    left, right, _ = st.columns([2, 1, 2])
+    label = f"담은 과목 추가 ({len(check.ok)}개)" if check.clean else f"문제없는 {len(check.ok)}개만 추가"
+    if left.button(label, type="primary", disabled=not check.ok, key=f"add_{sid}"):
+        set_draft_courses(sid, [course_to_dict(c) for c in add_courses(courses, check.ok)])
+        _picks_changed(sid, [], table=False)
+        st.rerun()
+    if right.button("담은 과목 비우기", disabled=not picks, key=f"picks_clear_{sid}"):
+        _picks_changed(sid, [], table=False)
+        st.rerun()
     return keep
 
 
@@ -428,9 +463,10 @@ def _swap_section(ctx: AppContext, draft: dict, courses: list[Course], keep: Cal
     left, right = st.columns([3, 2])
     target_key = left.selectbox("바꿀 과목", list(by_key), format_func=lambda k: course_label(by_key[k]),
                                 key=f"swap_target_{sid}_{draft['version']}")
-    same_kind = right.checkbox("다른 과목은 같은 이수구분만", value=True, key=f"swap_same_{sid}")
+    init_state(f"swap_same_{sid}", True)
+    same_kind = right.checkbox("다른 과목은 같은 이수구분만", key=f"swap_same_{sid}")
     target = by_key[target_key]
-    st.caption("다른 과목은 위 '넣을 수 있는 과목'의 학과·이수구분·검색 조건도 따릅니다. 같은 과목의 다른 분반은 항상 보여 줍니다.")
+    st.caption("다른 과목은 위 '넣을 수 있는 과목'의 학과·학년·이수구분·검색 조건도 따릅니다. 같은 과목의 다른 분반은 항상 보여 줍니다.")
     max_credits = float(st.session_state.get(f"add_max_{sid}", config.REG_MAX_CREDITS))
     options = [
         o for o in swap_options(courses, target, ctx.courses, max_credits)
@@ -703,6 +739,7 @@ def compare_page(ctx: AppContext) -> None:
     )
     chosen = st.multiselect(
         f"비교할 시간표 (최대 {config.COMPARE_MAX}개)", labels, max_selections=config.COMPARE_MAX, key="compare_choice",
+        **search_kwargs(placeholder="비교할 시간표 고르기"),
     )
     if not chosen:
         st.info("시간표를 하나 이상 고르세요.")
@@ -920,6 +957,44 @@ def _gpa_sources(ctx: AppContext) -> dict[str, list[Course]]:
 # ---------------------------------------------------------------------------
 
 
+def _curriculum_table(ctx: AppContext, curriculum, records: list[GradeRecord], result, catalog_by_code: dict) -> None:
+    """교육과정표(들음 표시). 들은 과목을 체크하고 학기·성적을 골라 학점 계산기 기록으로 넣는다."""
+    from timetable.curriculum import AREA_LABELS, norm_name, records_for_courses
+
+    taken_codes = {r.code for r, _ in result.assigned if r.code}
+    taken_names = {norm_name(r.name) for r, _ in result.assigned if r.name}
+
+    def taken(course) -> bool:  # 'A Ⅰ or Ⅱ'처럼 고를 수 있는 이름도 맞춘다
+        return bool(course.code and course.code in taken_codes) or bool(taken_names & set(course.alternatives))
+
+    ordered = sorted(curriculum.courses, key=lambda c: (c.year or 9, c.term or 9, c.area))
+    frame = pd.DataFrame([
+        {"들음": "✓" if taken(c) else "", "권장": c.when,
+         "영역": AREA_LABELS.get(c.area, c.area), "과목": c.name, "과목코드": c.code, "학점": c.credits,
+         "필수": "필수" if c.required else "", "트랙·비고": " ".join(x for x in (c.track, c.note) if x)}
+        for c in ordered
+    ])
+    version = st.session_state.get("curriculum_table_ver", 0)
+    event = st.dataframe(frame, hide_index=True, on_select="rerun", selection_mode="multi-row",
+                         key=f"curriculum_table_{curriculum.dept}_{curriculum.year}_{version}")
+    picked = [ordered[i] for i in selected_rows(event) if i < len(ordered)]
+    st.caption("들은 과목을 체크하고 학기·성적을 고른 뒤 넣으세요(성적을 비우면 '예정'으로 들어가니 학점 계산기에서 채워 주세요). "
+               "이미 학점 계산기에 있는 과목은 건너뜁니다.")
+    a, b, c = st.columns([2, 1, 2])
+    semester = a.text_input("학기 칸에 넣을 값", key="curriculum_semester", placeholder="예: 2024-1")
+    grade = b.selectbox("성적", GRADE_CHOICES, format_func=lambda g: g or "(비움·예정)", key="curriculum_grade")
+    if c.button(f"체크한 과목을 학점 계산기에 넣기 ({len(picked)})", type="primary", disabled=not picked,
+                key="curriculum_add"):
+        new, notes = records_for_courses(picked, semester.strip(), grade, records, catalog_by_code)
+        if new:
+            ctx.userdata.save_gpa_records([*records, *new])
+            st.session_state.pop("gpa_base", None)  # 학점 계산기 화면이 다시 읽게
+            st.session_state["gpa_version"] = st.session_state.get("gpa_version", 0) + 1
+        st.session_state["curriculum_table_ver"] = version + 1
+        st.session_state["toast"] = f"학점 계산기에 {len(new)}과목을 넣었습니다." + (f" ({notes[0]} 등)" if notes else "")
+        st.rerun()
+
+
 def require_offered(sid: str, codes: list[str]) -> None:
     """(버튼 콜백) 과목들을 '시간표 만들기'의 반드시 넣을 과목에 더하고 그 메뉴로 간다."""
     key = f"req_{sid}"
@@ -930,18 +1005,28 @@ def require_offered(sid: str, codes: list[str]) -> None:
 
 
 def _choose_requirement(ctx: AppContext):
+    """입학년도·학과(전공)·구분 고르기. 처음 값은 저장한 졸업 요건 → 내 정보의 입학년도·'시간표 만들기' 학과 순."""
     from timetable.curriculum import find_requirement, requirement_years, requirements_for
+    from timetable.profile import requirement_names_for
 
     saved = find_requirement(ctx.userdata.profile())
+    info = ctx.userdata.my_info()
     years = requirement_years()
+    preferred = info.admission_year if info.admission_year in years else (saved.year if saved else None)
+    start = years.index(preferred) if preferred in years else 0
     a, b, c = st.columns([1, 3, 2])
-    year = a.selectbox("입학년도", years, index=years.index(saved.year) if saved else 0, key="grad_year")
+    year = a.selectbox("입학년도", years, index=start, key="grad_year",
+                       help="'시간표 만들기'의 입학년도와 같은 값입니다(바꾸면 함께 바뀝니다).")
     options = requirements_for(year)
     names = list(dict.fromkeys(r.name for r in options))
-    default_name = saved.name if saved and saved.name in names else (
-        next((n for n in names if n in (st.session_state.get(f"dept_{ctx.sid}") or [])), names[0])
-    )
-    name = b.selectbox("학과(전공)", names, index=names.index(default_name), key=f"grad_name_{year}")
+    departments = st.session_state.get(f"dept_{ctx.sid}") or list(info.departments)
+    matched = requirement_names_for(departments, names)
+    if saved and saved.name in names:
+        default_name = saved.name
+    else:
+        default_name = matched[0] if matched else names[0]
+    name = b.selectbox("학과(전공)", names, index=names.index(default_name), key=f"grad_name_{year}",
+                       **search_kwargs("selectbox"))
     variants = [r for r in options if r.name == name]
     labels = [r.variant or "(구분 없음)" for r in variants]
     default_variant = labels.index(saved.variant or "(구분 없음)") if saved and saved.name == name and (saved.variant or "(구분 없음)") in labels else 0
@@ -949,7 +1034,24 @@ def _choose_requirement(ctx: AppContext):
     requirement = variants[labels.index(chosen)]
     if requirement.key != ctx.userdata.profile():
         ctx.userdata.set_profile(requirement.key)
+    if year != years[start] and info.admission_year != year:  # 사용자가 입학년도를 바꿨을 때만 내 정보에 반영
+        _sync_admission_year(ctx, info, year)
     return requirement
+
+
+def _sync_admission_year(ctx: AppContext, info, year: int) -> None:
+    """졸업 요건에서 바꾼 입학년도를 내 정보와 '시간표 만들기'의 입학년도·학년 칸에 반영한다."""
+    from dataclasses import replace
+
+    from timetable.profile import grade_for, max_grade_of
+
+    ctx.userdata.set_my_info(replace(info, admission_year=year))
+    st.session_state["admission_year"] = year
+    if ctx.semester is not None:
+        departments = st.session_state.get(f"dept_{ctx.sid}") or list(info.departments)
+        grade = grade_for(year, ctx.sid, max_grade_of(ctx.courses, departments))
+        if grade is not None:
+            st.session_state["grades"] = [grade]
 
 
 def graduation_page(ctx: AppContext) -> None:
@@ -1041,14 +1143,9 @@ def graduation_page(ctx: AppContext) -> None:
         ], columns=["학기", "과목명", "학점", "성적", "영역", "분류 방법"]), hide_index=True)
 
     if curriculum is not None:
-        with st.expander(f"{curriculum.year}학년도 교육과정표 보기 ({len(curriculum.courses)}과목)"):
-            taken = {r.code for r, _ in result.assigned if r.code} | {r.name for r, _ in result.assigned}
-            st.dataframe(pd.DataFrame([
-                {"권장": c.when, "영역": AREA_LABELS.get(c.area, c.area), "과목": c.name, "과목코드": c.code, "학점": c.credits,
-                 "필수": "필수" if c.required else "", "트랙·비고": " ".join(x for x in (c.track, c.note) if x),
-                 "들음": "✓" if (c.code and c.code in taken) or c.name in taken else ""}
-                for c in sorted(curriculum.courses, key=lambda c: (c.year or 9, c.term or 9, c.area))
-            ]), hide_index=True)
+        with st.expander(f"{curriculum.year}학년도 교육과정표 보기 · 들은 과목 체크해서 학점 계산기에 넣기 "
+                         f"({len(curriculum.courses)}과목)"):
+            _curriculum_table(ctx, curriculum, records, result, catalog_by_code)
 
     with st.expander("졸업 요건 값 고치기 (편람 원문과 다를 때)"):
         frame = pd.DataFrame([

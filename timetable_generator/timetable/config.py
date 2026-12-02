@@ -674,3 +674,22 @@ GRADUATION_AREAS: Final[tuple[str, ...]] = (
 GENERAL_EXCESS_TO_ELECTIVE: Final[float] = 3.0
 #: 2025학년도 입학자부터 기초교양필수로 보는 교양영역(편람 공통 p9: 사고와표현·디지털리터러시·자기설계).
 BASIC_REQUIRED_AREAS: Final[tuple[str, ...]] = ("사고와표현", "디지털리터러시", "자기설계")
+
+# ---------------------------------------------------------------------------
+# 11. 선택·검색 보완, 내 정보 (Phase 8)
+# ---------------------------------------------------------------------------
+
+#: 과목 선택 목록 라벨 끝에 붙이는 담당교수 수(분반마다 다르면 앞의 몇 명 + '외 n명').
+#: 라벨에 교수 이름이 있어야 선택 칸에 교수 이름을 입력해 찾을 수 있다.
+LABEL_PROFESSORS_MAX: Final[int] = 2
+#: 시간표 만들기의 개설강좌 표에 한 번에 보여 줄 최대 행 수(검색으로 좁힌다).
+CATALOG_TABLE_ROWS: Final[int] = 300
+#: 입학년도 선택 범위: 올해부터 몇 해 전까지. 저장값으로 받는 입학년도 범위(그 밖은 버림).
+ADMISSION_YEARS_BACK: Final[int] = 10
+ADMISSION_YEAR_RANGE: Final[tuple[int, int]] = (1950, 2100)
+#: 학년 자동 계산 상한의 기본값(고른 학과 전공의 대상학년을 모를 때). 4년제 기준.
+DEFAULT_PROGRAM_YEARS: Final[int] = 4
+#: 학과 이름을 비교할 때 지우는 끝 표시(학기 파일의 '간호학과(주)'처럼 주간·야간을 붙인 이름).
+DEPT_NAME_SUFFIXES: Final[tuple[str, ...]] = ("(주)", "(야)")
+#: 저장하는 '내 학과'(개설학과 이름) 최대 개수.
+MY_DEPARTMENTS_MAX: Final[int] = 10

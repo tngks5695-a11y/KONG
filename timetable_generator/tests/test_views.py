@@ -109,10 +109,25 @@ def test_course_tables() -> None:
 
 def test_selection_options() -> None:
     courses = [OS, DATA2, DATA1, REMOTE]
-    assert list(course_options(courses)) == ["B200", "G900", "A100"]  # 과목명(운영체제·원격교양·자료구조) 순
-    assert course_options(courses)["A100"] == "A100 자료구조 · 컴퓨터공학과 · 3학점"
+    # 고른 학과가 없으면 교양 → 그 밖(전공), 묶음 안은 과목명(운영체제·자료구조) 순
+    assert list(course_options(courses)) == ["G900", "B200", "A100"]
+    # 고른 학과 전공이 맨 앞
+    assert list(course_options(courses, ["컴퓨터공학과"])) == ["A100", "G900", "B200"]
+    assert course_options(courses)["A100"] == "A100 자료구조 · 컴퓨터공학과 · 3학점 · 교수"
     assert section_options(courses, "A100") == {"01": "01반 · 월1-3 · 교수", "02": "02반 · 화1-3 · 교수"}
     assert department_options(courses) == ["컴퓨터공학과", "전자공학과"]  # 전공 분반 많은 학과부터
+
+
+def test_option_labels_have_professors_and_ocu_last() -> None:
+    """선택 칸은 라벨 글자로 찾으므로 교수 이름을 붙이고, '(타)' OCU 과목은 괄호 때문에 맨 앞에 오지 않게 맨 뒤로."""
+    kim = replace(DATA1, professor="김교수")
+    lee = replace(DATA2, professor="이교수")
+    park = replace(make_course("A100", "03", name="자료구조", slots=block(SAT, 1, 2)), professor="박교수")
+    ocu = make_course("C800", name="(타)가나다", category=Category.GENERAL)
+    options = course_options([ocu, kim, lee, park, REMOTE])
+    assert list(options) == ["G900", "A100", "C800"]
+    assert options["A100"] == "A100 자료구조 · 컴퓨터공학과 · 3학점 · 김교수, 이교수 외 1"
+    assert options["C800"].endswith("· 교수")
 
 
 def test_semester_signature() -> None:
@@ -193,3 +208,65 @@ def test_timetable_warnings() -> None:
     assert any("같은 과목(A100)이 2번" in t for t in texts)
     assert any("타대학(OCU)" in t for t in texts)
     assert any("이월학점을 포함해도" in t for t in texts)  # 3×12 = 36학점
+
+
+# ---------------------------------------------------------------------------
+# Phase 8: 표 거르기, 결과 찾기, 학년 칸
+# ---------------------------------------------------------------------------
+
+
+def test_course_filter() -> None:
+    from timetable.views import CourseFilter
+
+    second = make_course("A1", name="자료구조", slots=block(MON, 1, 3), grade=[2])
+    third = replace(make_course("A2", name="운영체제", slots=block(TUE, 5, 6), grade=[3]), professor="김교수")
+    other = make_course("B1", name="회로이론", dept="전자공학과", grade=[2])
+    general = make_course("G1", name="글쓰기", category=Category.GENERAL, slots=block(MON, 3, 3), grade=[])
+    courses = [second, third, other, general]
+
+    def names(keep) -> list[str]:
+        return [c.name for c in courses if keep(c)]
+
+    assert names(CourseFilter()) == ["자료구조", "운영체제", "회로이론", "글쓰기"]
+    assert names(CourseFilter(departments=frozenset({"컴퓨터공학과"}))) == ["자료구조", "운영체제", "글쓰기"]  # 교양은 학과와 상관없음
+    assert names(CourseFilter(grades=frozenset({2}))) == ["자료구조", "회로이론", "글쓰기"]  # 학년은 전공에만
+    assert names(CourseFilter(categories=frozenset({Category.GENERAL}))) == ["글쓰기"]
+    assert names(CourseFilter(query="김교수")) == ["운영체제"]
+    assert names(CourseFilter(query="월3")) == ["자료구조", "글쓰기"]  # 요일+교시로 찾기
+    assert names(CourseFilter(query="자료 월1-3")) == ["자료구조"]  # 낱말이 모두 있어야
+    assert names(CourseFilter(query="A2")) == ["운영체제"]
+
+
+def test_hidden_by_filter() -> None:
+    from timetable.views import CourseFilter, hidden_by_filter
+
+    courses = [make_course("A1", name="측량학", grade=[2]), make_course("A2", name="측량실습", grade=[3]),
+               make_course("B1", name="측량기초", dept="토목과", grade=[3])]
+    keep = CourseFilter(departments=frozenset({"컴퓨터공학과"}), grades=frozenset({3}), query="측량")
+    assert hidden_by_filter(courses, keep) == 2
+    assert hidden_by_filter(courses, CourseFilter(grades=frozenset({3}))) == 0  # 검색어가 없으면 알리지 않음
+    assert hidden_by_filter(courses, CourseFilter(query="측량")) == 0
+
+
+def test_combination_matches_and_ranks() -> None:
+    from timetable.views import combination_matches
+
+    first = Combination((DATA1, OS), 7.0)
+    second = Combination((DATA2,), 3.0)
+    assert combination_matches(first, "") and combination_matches(first, "  ")
+    assert combination_matches(first, "자료구조 운영체제") and not combination_matches(second, "자료구조 운영체제")
+    assert combination_matches(second, "a100") and combination_matches(first, "교수")
+    frame = results_frame([second], ranks=[2])
+    assert list(frame["순위"]) == [2]
+
+
+def test_candidate_frame_grade_and_lead() -> None:
+    from timetable.views import candidate_frame, grade_text, table_order
+
+    third = make_course("A2", name="운영체제", grade=[3, 4])
+    frame = candidate_frame([DATA1, third, REMOTE], ["필수", "", "제외"], lead="지정")
+    assert list(frame.columns[:2]) == ["지정", "과목코드"] and "학년" in frame.columns
+    assert list(frame["학년"]) == ["전체", "3,4", "전체"]
+    assert grade_text(third) == "3,4"
+    ordered = sorted([REMOTE, third, DATA2, DATA1], key=table_order)
+    assert [c.key for c in ordered] == [third.key, DATA1.key, DATA2.key, REMOTE.key]  # 전공(과목명·분반) → 교양

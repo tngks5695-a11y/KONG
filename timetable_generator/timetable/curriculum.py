@@ -254,6 +254,47 @@ def load_curriculum(requirement: Requirement) -> Curriculum | None:
     return Curriculum(dept, requirement.year, source, courses, exact, notes)
 
 
+def area_kind(area: str) -> str:
+    """졸업 요건 영역 → 학점 계산기의 구분(전공·교양·기타)."""
+    major, general, other = config.GPA_KINDS
+    if area in MAJOR_PARTS:
+        return major
+    return general if area in GENERAL_PARTS else other
+
+
+def records_for_courses(
+    courses: Sequence[CurriculumCourse], semester: str, grade: str, existing: Sequence[GradeRecord],
+    catalog: Mapping[str, Course],
+) -> tuple[list[GradeRecord], list[str]]:
+    """교육과정표에서 체크한 과목 → 학점 계산기 기록(과목코드·졸업 영역까지 채움).
+
+    이미 기록에 있는 과목(과목코드나 과목명이 같음)은 건너뛴다. 교육과정표에 학점이 없으면 이번 학기 개설강좌의
+    학점을, 그것도 없으면 0학점으로 넣고 알려 준다. 반환: (새 기록, 안내).
+    """
+    have_codes = {r.code for r in existing if r.code}
+    have_names = {norm_name(r.name) for r in existing if r.name}
+    new: list[GradeRecord] = []
+    notes: list[str] = []
+    for course in courses:
+        label = course.name or course.code
+        names = {a for a in course.alternatives if a}
+        if (course.code and course.code in have_codes) or have_names & names:
+            notes.append(f"{label}: 이미 학점 계산기에 있어 건너뛰었습니다.")
+            continue
+        credits = course.credits
+        if credits is None and course.code in catalog:
+            credits = catalog[course.code].credits
+        if credits is None:
+            credits = 0.0
+            notes.append(f"{label}: 교육과정표에 학점이 없어 0학점으로 넣었습니다. 학점 계산기에서 고쳐 주세요.")
+        area = course.area if course.area in config.GRADUATION_AREAS else ""
+        new.append(GradeRecord(semester, label, float(credits), grade, area_kind(course.area), code=course.code, area=area))
+        if course.code:
+            have_codes.add(course.code)
+        have_names.update(names)
+    return new, notes
+
+
 # ---------------------------------------------------------------------------
 # 교양 목록
 # ---------------------------------------------------------------------------

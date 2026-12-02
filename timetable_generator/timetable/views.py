@@ -10,6 +10,7 @@ from __future__ import annotations
 import html
 import json
 from collections import Counter
+from dataclasses import dataclass
 from typing import Iterable, Sequence
 
 import pandas as pd
@@ -33,21 +34,46 @@ def semester_signature(semester: Semester) -> tuple:
     )
 
 
-def course_label(course: Course) -> str:
-    """과목 선택 목록에 보일 이름. 예: "2009311 융합캡스톤디자인 · 스마트인프라공학과 · 3학점"."""
+def course_label(course: Course, professors: Sequence[str] = ()) -> str:
+    """과목 선택 목록에 보일 이름. 예: "2009311 융합캡스톤디자인 · 스마트인프라공학과 · 3학점 · 홍길동 외 1".
+
+    professors(분반별 담당교수)를 주면 끝에 붙인다. 선택 칸은 라벨 글자로 찾으므로 교수 이름으로도 찾을 수 있다.
+    """
     parts = [f"{course.code} {course.name}"]
     if course.dept:
         parts.append(course.dept)
     parts.append(f"{course.credits:g}학점")
+    if professors:
+        shown = list(professors[: config.LABEL_PROFESSORS_MAX])
+        more = len(professors) - len(shown)
+        parts.append(", ".join(shown) + (f" 외 {more}" if more else ""))
     return " · ".join(parts)
 
 
-def course_options(courses: Iterable[Course]) -> dict[str, str]:
-    """과목코드 → 라벨(과목코드마다 하나, 과목명 순)."""
+def _option_rank(course: Course, departments: frozenset[str]) -> int:
+    """선택 목록 순서: 고른 학과 전공 → 교양 → 그 밖 → 타대학(OCU)."""
+    if course.name.startswith(config.OCU_NAME_PREFIX):
+        return 3
+    if course.category is Category.MAJOR and course.dept in departments:
+        return 0
+    return 1 if course.category is Category.GENERAL else 2
+
+
+def course_options(courses: Iterable[Course], departments: Iterable[str] = ()) -> dict[str, str]:
+    """과목코드 → 라벨(과목코드마다 하나). 순서는 고른 학과 전공 → 교양 → 그 밖 → 타대학(OCU), 묶음 안은 과목명 순.
+
+    라벨 끝에 담당교수를 붙여 교수 이름으로도 찾게 한다('(타)'로 시작하는 OCU 과목이 괄호 때문에 맨 앞에 오던 문제도 없앤다).
+    """
     first: dict[str, Course] = {}
+    professors: dict[str, list[str]] = {}
     for course in courses:
         first.setdefault(course.code, course)
-    return {code: course_label(c) for code, c in sorted(first.items(), key=lambda kv: kv[1].name)}
+        names = professors.setdefault(course.code, [])
+        if course.professor and course.professor not in names:
+            names.append(course.professor)
+    chosen = frozenset(departments)
+    ordered = sorted(first.values(), key=lambda c: (_option_rank(c, chosen), c.name, c.code))
+    return {c.code: course_label(c, professors[c.code]) for c in ordered}
 
 
 def section_options(courses: Iterable[Course], code: str) -> dict[str, str]:
@@ -117,10 +143,18 @@ def credit_warnings(min_credits: float, max_credits: float, grades: Iterable[int
     return warnings
 
 
-def results_frame(combinations: Sequence[Combination]) -> pd.DataFrame:
-    """결과 목록 표."""
+def combination_matches(combo: Combination, query: str) -> bool:
+    """결과 찾기: 띄어 쓴 낱말마다 시간표의 어느 과목(과목명·교수·과목코드)에든 들어 있으면 True."""
+    terms = query.lower().split()
+    texts = [f"{c.name} {c.professor} {c.code}".lower() for c in combo.courses]
+    return all(any(term in text for text in texts) for term in terms)
+
+
+def results_frame(combinations: Sequence[Combination], ranks: Sequence[int] | None = None) -> pd.DataFrame:
+    """결과 목록 표. ranks를 주면 그 순위 번호로 보여 준다(결과 찾기로 일부만 보일 때)."""
     rows = []
-    for rank, combo in enumerate(combinations, start=1):
+    numbers = ranks if ranks is not None else range(1, len(combinations) + 1)
+    for rank, combo in zip(numbers, combinations):
         days = len({d for c in combo.courses for d, _ in c.slots})
         majors = [c.name for c in combo.courses if c.category is Category.MAJOR]
         others = [c.name for c in combo.courses if c.category is not Category.MAJOR]
@@ -455,22 +489,79 @@ button{{font:inherit;padding:6px 14px;margin-bottom:12px}}
 # ---------------------------------------------------------------------------
 
 
-def candidate_frame(courses: Sequence[Course], kinds: Sequence[str] | None = None) -> pd.DataFrame:
-    """추가·교체 후보 표."""
+def grade_text(course: Course) -> str:
+    """대상학년 표시. 예: "2", "3,4", 정하지 않았으면 "전체"."""
+    return ",".join(str(g) for g in sorted(course.grade)) or "전체"
+
+
+CANDIDATE_COLUMNS = (
+    "과목코드", "분반", "과목명", "학점", "이수구분", "학년", "강의시간", "교수", "강의실", "개설학과", "교양영역", "캠퍼스",
+)
+
+
+def candidate_frame(
+    courses: Sequence[Course], kinds: Sequence[str] | None = None, lead: str = "종류"
+) -> pd.DataFrame:
+    """추가·교체 후보·개설강좌 표. kinds를 주면 맨 앞에 lead 이름의 칸으로 넣는다(교체 종류, 지정 상태 등)."""
     rows = []
     for index, c in enumerate(courses):
         row = {
             "과목코드": c.code, "분반": c.section, "과목명": c.name, "학점": c.credits,
-            "이수구분": c.category_raw or CATEGORY_LABELS[c.category], "강의시간": format_slots(c.slots) or c.time_status.value,
+            "이수구분": c.category_raw or CATEGORY_LABELS[c.category], "학년": grade_text(c),
+            "강의시간": format_slots(c.slots) or c.time_status.value,
             "교수": c.professor, "강의실": c.room, "개설학과": c.dept, "교양영역": c.area, "캠퍼스": c.campus,
         }
         if kinds is not None:
-            row = {"종류": kinds[index], **row}
+            row = {lead: kinds[index], **row}
         rows.append(row)
-    columns = (["종류"] if kinds is not None else []) + [
-        "과목코드", "분반", "과목명", "학점", "이수구분", "강의시간", "교수", "강의실", "개설학과", "교양영역", "캠퍼스"
-    ]
+    columns = ([lead] if kinds is not None else []) + list(CANDIDATE_COLUMNS)
     return pd.DataFrame(rows, columns=columns)
+
+
+@dataclass(frozen=True)
+class CourseFilter:
+    """표에서 강좌를 거르는 조건(빈 값은 거르지 않음).
+
+    학과·학년은 전공에만 적용한다(실제 데이터의 교양은 대상학년이 '전체'). 검색은 띄어 쓴 낱말이 모두
+    과목명·교수·과목코드·개설학과·교양영역·강의시간·강의실 어딘가에 들어 있으면 통과한다. 강의시간은
+    '월1-3'과 함께 칸마다 '월1 월2 월3'으로도 넣어 '월3'처럼 요일+교시로 찾을 수 있다.
+    """
+
+    departments: frozenset[str] = frozenset()
+    grades: frozenset[int] = frozenset()
+    categories: frozenset[Category] = frozenset()
+    query: str = ""
+
+    def __call__(self, course: Course) -> bool:
+        """조건을 통과하는지."""
+        if self.categories and course.category not in self.categories:
+            return False
+        if course.category is Category.MAJOR:
+            if self.departments and course.dept not in self.departments:
+                return False
+            if self.grades and course.grade and not course.grade & self.grades:
+                return False
+        terms = self.query.lower().split()
+        if not terms:
+            return True
+        cells = " ".join(f"{config.DAYS[day]}{period}" for day, period in sorted(course.slots))
+        text = " ".join((course.name, course.professor, course.code, course.dept, course.area,
+                         format_slots(course.slots), cells, course.room)).lower()
+        return all(term in text for term in terms)
+
+
+def hidden_by_filter(courses: Iterable[Course], keep: CourseFilter) -> int:
+    """검색어는 맞지만 학과·학년 조건 때문에 안 보이는 강좌 수(검색어가 없으면 0). 조건을 풀어 보라고 알릴 때 쓴다."""
+    if not keep.query.strip() or not (keep.departments or keep.grades):
+        return 0
+    loose = CourseFilter(categories=keep.categories, query=keep.query)
+    return sum(1 for c in courses if loose(c) and not keep(c))
+
+
+def table_order(course: Course) -> tuple:
+    """표 정렬: 전공 → 교양 → 그 밖, 과목명, 분반."""
+    order = {Category.MAJOR: 0, Category.GENERAL: 1, Category.OTHER: 2}
+    return (order[course.category], course.name, course.section)
 
 
 def compare_frame(entries: Sequence[tuple[str, Sequence[Course]]], scorer) -> pd.DataFrame:

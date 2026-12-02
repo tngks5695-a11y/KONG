@@ -1,6 +1,6 @@
-"""사용자 데이터 보관: 바로가기 링크, 학기별 직접 추가 강좌·내 시간표·일정, 평점 기록.
+"""사용자 데이터 보관: 바로가기 링크, 내 정보, 학기별 직접 추가 강좌·내 시간표·일정, 평점 기록.
 
-- ``<DATA_HOME>/settings.json``: 수강신청 바로가기 링크.
+- ``<DATA_HOME>/settings.json``: 수강신청 바로가기 링크, 졸업 요건 선택, 내 정보(입학년도·학과·학년).
 - ``<DATA_HOME>/gpa.json``: 평점 계산기 기록(학기와 무관).
 - ``<DATA_HOME>/semesters/<학기 id>/planner.json``: 그 학기의 직접 추가 강좌·내 시간표·일정.
 
@@ -23,6 +23,7 @@ from timetable.agenda import Event, event_from_dict
 from timetable.gpa import GradeRecord, record_from_dict
 from timetable.models import Course
 from timetable.mytable import SavedTimetable, clean_text, course_from_dict, course_to_dict
+from timetable.profile import MyInfo, info_from_dict
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +155,16 @@ class UserDataStore:
         """졸업 요건 선택을 저장한다."""
         settings = self._settings()
         settings["requirement"] = clean_text(key, config.TEXT_FIELD_MAX * 2)
+        _write_json(self.root / config.SETTINGS_FILE, settings)
+
+    def my_info(self) -> MyInfo:
+        """내 정보(입학년도·학과·학년). 저장한 것이 없으면 빈 값."""
+        return info_from_dict(self._settings().get("me"))
+
+    def set_my_info(self, info: MyInfo) -> None:
+        """내 정보를 저장한다(형식을 한 번 더 걸러서)."""
+        settings = self._settings()
+        settings["me"] = info_from_dict(info.to_dict()).to_dict()
         _write_json(self.root / config.SETTINGS_FILE, settings)
 
     def requirement_overrides(self, key: str) -> dict[str, list[int | None]]:

@@ -299,3 +299,122 @@ def test_graduation_profile_is_saved(home: Path) -> None:
     assert not app.exception
     assert UserDataStore(home).profile().startswith("2026|컴퓨터공학과|")
     assert {m.label for m in app.metric} >= {"졸업 학점", "남은 학점"}
+
+
+# ---------------------------------------------------------------------------
+# Phase 8: 선택·검색 보완, 내 정보, 화면 사이 연결
+# ---------------------------------------------------------------------------
+
+
+def semester_with_first(home: Path) -> str:
+    store = SemesterStore(home)
+    sid = store.ensure(SemesterName("2026-2", "2026학년도 2학기")).id
+    store.add_file(sid, "개설강좌.csv", FIRST.encode("utf-8-sig"), ROLE_COURSES)
+    return sid
+
+
+def test_import_completed_from_gpa_and_rerun(home: Path) -> None:
+    """학점 계산기에서 학점을 딴 과목을 '이미 들은 과목'으로 불러온다. 버튼이 있는 채로 다시 실행해도 오류가 없다
+    (버튼 키가 메뉴를 옮겨도 남기는 조건 키 앞부분과 겹치면 Streamlit이 값을 다시 적지 못해 멈췄던 문제)."""
+    from timetable.gpa import GradeRecord
+    from timetable.userdata import UserDataStore
+
+    sid = semester_with_first(home)
+    UserDataStore(home).save_gpa_records([
+        GradeRecord("2025-1", "이산수학", 3, "A0", code="A200"), GradeRecord("2025-1", "글쓰기", 3, "F"),
+    ])
+    app = run_app()
+    app.run()  # 버튼이 그려진 뒤 한 번 더
+    assert not app.exception, app.exception
+    button(app, "학점 계산기에서 학점을 딴 과목 불러오기 (1과목)").click().run()
+    assert not app.exception, app.exception
+    assert app.session_state[f"done_{sid}"] == ["A200"]
+    app.run()
+    assert not app.exception
+    assert any("모두 들어 있습니다" in c.value for c in app.caption)
+
+
+def test_profile_is_remembered_after_reload(home: Path) -> None:
+    import json
+
+    sid = semester_with_first(home)
+    app = run_app()
+    app.sidebar.multiselect(key=f"dept_{sid}").set_value(["컴퓨터공학과"]).run()
+    app.sidebar.multiselect(key="grades").set_value([2]).run()
+    assert not app.exception
+    saved = json.loads((home / "settings.json").read_text(encoding="utf-8"))["me"]
+    assert saved["departments"] == ["컴퓨터공학과"] and saved["grades"] == [2] and saved["grades_semester"] == sid
+    again = run_app()  # 새로고침(새 세션)
+    assert again.sidebar.multiselect(key=f"dept_{sid}").value == ["컴퓨터공학과"]
+    assert again.sidebar.multiselect(key="grades").value == [2]
+
+
+def test_admission_year_sets_grade_and_graduation_profile_fills_department(home: Path) -> None:
+    from timetable.userdata import UserDataStore
+
+    header = "교과목코드,분반,교과목명,학점,이수구분,강의시간,개설학과,학년\n"
+    rows = "2007886,01,선형대수및프로그래밍,3,전공필수,월1 월2 월3,스마트인프라공학과,2\n2009311,01,융합캡스톤디자인,3,전공선택,화1 화2 화3,스마트인프라공학과,4\n"
+    store = SemesterStore(home)
+    sid = store.ensure(SemesterName("2026-2", "2026학년도 2학기")).id
+    store.add_file(sid, "개설강좌.csv", (header + rows).encode("utf-8-sig"), ROLE_COURSES)
+    UserDataStore(home).set_profile("2023|스마트인프라공학과|단일전공")
+    app = run_app()
+    assert app.sidebar.multiselect(key=f"dept_{sid}").value == ["스마트인프라공학과"]  # 졸업 요건의 학과에서
+    assert app.sidebar.selectbox(key="admission_year").value == 2023
+    assert app.sidebar.multiselect(key="grades").value == [4]  # 2026 - 2023 + 1
+    assert any("이번 학기 4학년" in c.value for c in app.sidebar.caption)
+    app.sidebar.selectbox(key="admission_year").set_value(2025).run()
+    assert not app.exception
+    assert app.sidebar.multiselect(key="grades").value == [2]
+    assert UserDataStore(home).my_info().admission_year == 2025
+    app.sidebar.radio(key="menu").set_value("졸업 요건").run()
+    assert not app.exception
+    assert app.selectbox(key="grad_year").value == 2025  # 같은 입학년도
+
+
+def test_result_filter(home: Path) -> None:
+    app = run_app()
+    start_demo_search(app)
+    results = next(d for d in app.dataframe if "순위" in d.value.columns).value
+    name = results.iloc[0]["전공 과목"].split(", ")[0]
+    app.text_input(key="result_query").set_value(name).run()
+    assert not app.exception
+    shown = next(d for d in app.dataframe if "순위" in d.value.columns).value
+    assert len(shown) >= 1 and all(name in f"{r['전공 과목']} {r['교양·기타']}" for _, r in shown.iterrows())
+    detail = by_label(app.selectbox, "자세히 볼 시간표")
+    assert [o.split("위")[0] for o in detail.options] == [str(r) for r in shown["순위"]]  # 원래 순위 번호 그대로
+    app.text_input(key="result_query").set_value("없는과목zz").run()
+    assert any("들어간 시간표가" in i.value for i in app.info)
+    assert app.get("download_button")  # 내보내기는 그대로
+
+
+def test_editor_filters_survive_menu_switch(home: Path) -> None:
+    app = run_app()
+    start_demo_search(app)
+    button(app, "이 시간표 편집하기").click().run()
+    sid = "예시-mock"
+    app.text_input(key=f"add_query_{sid}").set_value("자료").run()
+    app.number_input(key=f"add_max_{sid}").set_value(21.0).run()
+    assert not app.exception
+    for page in ("비교·공강", "내 시간표"):
+        app.sidebar.radio(key="menu").set_value(page).run()
+        assert not app.exception, page
+    assert app.text_input(key=f"add_query_{sid}").value == "자료"
+    assert app.number_input(key=f"add_max_{sid}").value == 21.0
+    assert {s.value for s in app.subheader} >= {"넣을 수 있는 과목"}
+    assert any(m.label == "담은 과목" for m in app.multiselect)
+
+
+def test_catalog_table_follows_sidebar(home: Path) -> None:
+    sid = semester_with_first(home)
+    app = run_app()
+    labels = [b.label for b in app.button]
+    assert {"반드시 넣기 (0)", "빼기 (0)", "이미 들음 (0)", "지정 해제 (0)"} <= set(labels)
+    app.sidebar.multiselect(key=f"dept_{sid}").set_value(["컴퓨터공학과"]).run()
+    assert app.multiselect(key=f"cat_depts_{sid}").value == ["컴퓨터공학과"]  # 사이드바 학과를 따라간다
+    app.multiselect(key=f"cat_depts_{sid}").set_value([]).run()  # 표에서 직접 바꾸면 그 값을 둔다
+    app.sidebar.multiselect(key="grades").set_value([2]).run()
+    assert app.multiselect(key=f"cat_depts_{sid}").value == []
+    assert app.multiselect(key=f"cat_grades_{sid}").value == [2]
+    table = next(d for d in app.dataframe if "지정" in d.value.columns).value
+    assert "학년" in table.columns and len(table) == 4
