@@ -1,4 +1,4 @@
-# 수강신청 시간표 자동 생성기 1.1.0
+# 수강신청 시간표 자동 생성기 1.1.1
 
 학교 개설강좌 파일(엑셀·CSV·Word·한글 표)을 올리면, 학과·학년·학점·공강·비울 시간 같은 조건을 **모두 지키는 시간표**를 찾아 **좋은 순서**로 보여 주는 프로그램입니다. 마음에 드는 시간표는 고쳐서 저장하고, 친구 시간표와 비교하고, 학점·졸업 요건까지 한 화면에서 관리합니다. Python과 Streamlit으로 만든 웹 화면이며 내 컴퓨터에서 실행합니다.
 
@@ -30,9 +30,20 @@
 
 ## 설치와 실행
 
-Python 3.11 이상이 필요합니다(Windows·macOS·Linux).
+### Windows: 압축 풀고 더블클릭 (Python 설치 필요 없음)
 
-- **Windows:** `run_app.bat`을 더블클릭합니다.
+1. `timetable_generator_v1.1.1_windows.zip`을 마우스 오른쪽 버튼으로 눌러 **압축 풀기**(모두 압축 풀기)를 합니다. zip을 연 채로 안의 파일을 실행하면 안 됩니다.
+2. 풀린 폴더 안의 `timetable_generator` 폴더에서 **`run_app.bat`** 을 더블클릭합니다.
+3. 검은 창이 뜨고 잠시 뒤 브라우저에 화면이 열립니다(처음 한 번은 30초 안팎, 그다음부터는 10초 안팎). 다 쓰면 검은 창을 닫습니다.
+
+- 공식 Windows용 Python 3.13과 필요한 패키지가 `python` 폴더에 들어 있어 따로 설치할 것이 없고, 실행할 때 인터넷도 필요 없습니다. Windows 10·11 64비트용이며 zip 70MB, 압축을 풀면 약 205MB입니다.
+- 처음 더블클릭할 때 "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을, "게시자를 확인할 수 없습니다" 창이 뜨면 **실행**을 누릅니다(인터넷에서 받은 서명 없는 파일이라 뜨는 경고). 압축을 풀기 전에 zip 파일의 **속성 → 차단 해제**를 체크하면 뜨지 않습니다.
+- 브라우저가 저절로 열리지 않으면 검은 창에 나온 주소(보통 `http://localhost:8501`)를 브라우저 주소창에 넣습니다.
+- zip 안에서 가장 긴 경로가 124자라 다운로드·바탕 화면 같은 보통 위치에 풀면 Windows 경로 길이 한도(260자)에 걸리지 않습니다.
+
+### 소스로 실행 (Windows·macOS·Linux, Python 3.11 이상)
+
+- **Windows:** `run_app.bat`을 더블클릭합니다(`python` 폴더가 없으면 설치된 Python으로 `.venv`를 만듭니다).
 - **macOS·Linux:** 터미널에서 `./run_app.sh`를 실행합니다.
 
 처음 한 번 `.venv` 가상 환경을 만들고 필요한 패키지를 설치한 뒤 브라우저에 화면이 열립니다. 직접 실행하려면:
@@ -45,9 +56,10 @@ pip install -r requirements.txt      # pandas, openpyxl, streamlit, pytest
 streamlit run timetable/app.py
 ```
 
-- 올린 파일과 저장한 시간표·성적·조건·설정은 `~/.timetable_generator`에 보관합니다(환경 변수 `TIMETABLE_HOME`으로 바꿀 수 있음). 인터넷으로 보내는 것은 없습니다.
-- `.streamlit/config.toml`로 Streamlit 사용 통계 전송을 끄고 개발자용 메뉴를 숨깁니다(이 폴더에서 실행할 때 적용).
+- 올린 파일과 저장한 시간표·성적·조건·설정은 `~/.timetable_generator`(Windows: `C:\Users\사용자이름\.timetable_generator`)에 보관합니다(환경 변수 `TIMETABLE_HOME`으로 바꿀 수 있음). 인터넷으로 보내는 것은 없습니다.
+- `.streamlit/config.toml`(이 폴더에서 실행할 때 적용): Streamlit 사용 통계 전송 끄기, 개발자용 메뉴 숨김, 처음 실행 때 이메일 묻지 않기, **이 컴퓨터에서만 열기**(같은 와이파이의 다른 사람이 들어올 수 없고 Windows 방화벽 경고도 뜨지 않음). 휴대폰 같은 다른 기기에서 보려면 `streamlit run timetable/app.py --server.address 0.0.0.0`으로 실행합니다.
 - 한글 `.hwp`는 HWPX(`.hwpx`)나 Word(`.docx`)로 저장해서 올려 주세요. 선택으로 `pip install pyhwp six`를 하면 `.hwp`도 바로 읽습니다.
+- Windows 패키지 다시 만들기: `python tools/windows/build_portable.py`(Linux·macOS·Windows 어디서나, 인터넷과 git 필요). nuget.org의 공식 Windows용 Python을 해시로 확인해 받고, `tools/windows/requirements-windows.txt`에 고정한 버전의 Windows용 패키지를 넣고, 테스트·헤더처럼 실행에 쓰지 않는 파일을 뺀 뒤 git에 커밋된 파일과 함께 `dist/`에 zip으로 묶습니다.
 
 ## 처음 쓰는 순서
 
@@ -65,9 +77,11 @@ timetable_generator/
 ├── data/               예시 개설강좌(mock_courses_50.xlsx, mock_courses_200.xlsx), 편람에서 뽑은 교육과정 데이터(curriculum/)
 ├── tests/              테스트
 ├── tools/curriculum/   편람 PDF → 교육과정 데이터 변환 스크립트(개발용, pdfplumber 필요)
+├── tools/windows/      Windows 패키지(압축 풀고 더블클릭) 만들기 스크립트와 고정 버전 목록
 ├── benchmarks/         조합 탐색 성능 측정
 ├── docs/               개발 기록(DEVELOPMENT.md), 화면 캡처(images/)
-├── .streamlit/         Streamlit 설정(사용 통계 끄기, 개발자 메뉴 숨김)
+├── .streamlit/         Streamlit 설정(사용 통계 끄기, 개발자 메뉴 숨김, 이메일 질문 끄기, 이 컴퓨터에서만 열기)
+├── python/             (Windows 패키지에만) 공식 Windows용 Python과 패키지
 ├── run_app.bat, run_app.sh
 ├── requirements.txt, pytest.ini, CHANGELOG.md
 ```
@@ -87,7 +101,7 @@ timetable_generator/
 python -m pytest
 ```
 
-테스트 625개 중 624개가 통과하고, 1개는 실제 포털 파일이 있을 때만(`TIMETABLE_REAL_XLSX=파일경로`) 돕니다. 코드의 93%를 테스트가 지나갑니다(계산 모듈 90~100%, 화면 모듈 82~96%). 최신 버전(Python 3.13, pandas 3.1, Streamlit 1.68)과 최소 지원 버전(Python 3.11, pandas 2.0.3, openpyxl 3.1.0, Streamlit 1.36)에서 모두 확인했습니다. 화면은 브라우저 없이 실행하는 Streamlit AppTest로, 계산은 순수 함수 단위로 시험하고, 표 체크처럼 AppTest로 누를 수 없는 부분은 브라우저(Chromium)로 확인했습니다.
+테스트 626개 중 625개가 통과하고, 1개는 실제 포털 파일이 있을 때만(`TIMETABLE_REAL_XLSX=파일경로`) 돕니다. 코드의 93%를 테스트가 지나갑니다(계산 모듈 90~100%, 화면 모듈 82~96%). 최신 버전(Python 3.13, pandas 3.1, Streamlit 1.68)과 최소 지원 버전(Python 3.11, pandas 2.0.3, openpyxl 3.1.0, Streamlit 1.36)에서 모두 확인했습니다. 화면은 브라우저 없이 실행하는 Streamlit AppTest로, 계산은 순수 함수 단위로 시험하고, 표 체크처럼 AppTest로 누를 수 없는 부분은 브라우저(Chromium)로 확인했습니다. Windows 패키지는 그 안의 Windows용 Python과 패키지로 테스트 전체를 돌려(한글 Windows 기본 인코딩 cp949) 같은 결과를 얻었고, `run_app.bat`으로 켠 앱을 브라우저로 끝까지 써 봤습니다(Wine 11.0에서, 아래 한계 참고).
 
 코드 규칙: 모든 함수에 타입 힌트, 데이터는 dataclass, 공개 함수·클래스에 docstring, 숫자 설정값은 `timetable/config.py`에 모음, 화면(Streamlit)과 계산(순수 함수)을 나눔, 저장은 임시 파일에 쓴 뒤 바꿔치기, 공유 코드·저장 파일은 믿을 수 없는 입력으로 검사.
 
@@ -99,6 +113,8 @@ python -m pytest
 - 강의평·경쟁률·빈자리 알림·위젯·푸시 알림·계정 동기화는 하지 않습니다(학교·서비스 데이터와 서버가 필요). 대신 캘린더(.ics)로 수업 알림을 받고 공유 코드로 시간표를 주고받습니다.
 - 학과를 고르지 않거나 후보가 아주 많으면 정해진 시간 안에 모든 조합을 다 보지 못할 수 있습니다. 그때는 그때까지 찾은 가장 좋은 결과를 보여 주고 **더 오래 찾기**(최대 60초)를 권합니다.
 - Streamlit 1.68 사이드바의 선택 칸은 방금 고른 직후 '전체 지우기' 첫 클릭이 먹지 않습니다(Streamlit 동작). 칸 밖을 한 번 누르거나 칩의 × 를 쓰면 됩니다.
+- Windows 패키지는 실제 Windows PC가 아니라 리눅스에서 Windows 프로그램을 돌리는 Wine 11.0(Windows 10으로 동작)에서 확인했습니다. 64비트(x64) Windows 10·11용이며, 실제 PC에서는 SmartScreen 경고·백신 검사로 첫 실행이 더 걸릴 수 있습니다.
+- Streamlit 1.36처럼 예전 버전으로 소스를 실행하면 `server.showEmailPrompt` 설정을 모른다는 안내가 한 줄 나옵니다(동작에는 영향 없음).
 
 ## 개발 과정
 
@@ -112,6 +128,7 @@ python -m pytest
 | 8 | 선택·검색 보완, 내 정보 저장, 화면 사이 연결 |
 | 9 | 다른 시간표 앱(에브리타임·SNUTT·Coursicle·대학 Schedule Planner 등)과 비교한 화면 보완, 최종 점검 |
 | 1.1.0 | 최종 장단점 분석과 보완: 탐색 진행 막대·더 오래 찾기, 조건 자동 저장·초기화, 사용 통계 끄기, 어두운 화면, 화면 흐름 테스트 |
+| 1.1.1 | Windows 패키지(Python을 넣어 압축 풀고 `run_app.bat` 더블클릭), 처음 실행 때 이메일 질문·Windows 방화벽 경고 없앰 |
 
 단계별 설계·가정·성능 측정·검증 기록은 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), 버전 요약은 [CHANGELOG.md](CHANGELOG.md)에 있습니다.
 

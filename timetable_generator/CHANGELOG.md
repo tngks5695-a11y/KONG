@@ -1,5 +1,14 @@
 # 변경 기록
 
+## 1.1.1 — Windows 패키지: 압축 풀고 더블클릭 (2026-12-03)
+
+- **Windows 패키지(`timetable_generator_v1.1.1_windows.zip`):** 공식 Windows용 Python 3.13.17과 필요한 패키지(Streamlit 1.68.0, pandas 3.0.5 등 테스트한 버전 그대로)를 `python` 폴더에 넣어, Python을 설치하지 않은 Windows 10·11에서도 압축을 풀고 `run_app.bat`을 더블클릭하면 바로 실행됩니다. 실행할 때 인터넷도 필요 없습니다.
+- **`run_app.bat`:** `python` 폴더가 있으면 그 Python을 쓰고(다른 Python 설정·사용자 패키지의 영향을 받지 않게 `-E -s`, 한글 Windows에서도 파일을 UTF-8로 다루게 `-X utf8`), 없으면 설치된 Python으로 `.venv`를 만듭니다. zip을 연 채로 실행했을 때와 Python이 없을 때 할 일을 알려 줍니다.
+- **처음 실행 문제(`.streamlit/config.toml`):** Streamlit이 처음 실행 때 검은 창에서 이메일을 물어 Enter를 누르기 전까지 화면이 열리지 않던 문제(`server.showEmailPrompt = false`), 서버가 모든 네트워크에 열려 Windows 방화벽 경고가 뜨고 같은 와이파이의 다른 사람이 접속할 수 있던 문제(`server.address = "localhost"`).
+- **고친 문제:** 올린 파일의 보관 이름이 운영체제마다 달랐습니다(Windows에서 `a:b.csv`의 `a:`를 드라이브로 보고 잘라 냄). 이제 어디서나 같은 이름이고, 점뿐인 이름(`..`)과 Windows 장치 이름(CON·NUL 등)도 안전한 이름으로 바꿉니다. 테스트 1개 추가(626개).
+- **빌드 스크립트(`tools/windows/build_portable.py`):** nuget.org의 공식 Python을 해시로 확인해 받고, 고정 버전 목록(`requirements-windows.txt`)의 Windows용 휠을 넣고, Windows에서만 필요한 의존 패키지(tzdata)가 빠지지 않았는지 확인하고, 실행에 쓰지 않는 파일(테스트·헤더·타입 정의 등)을 뺀 뒤 git에 커밋된 파일과 함께 zip으로 묶습니다.
+- **확인:** Wine 11.0(리눅스에서 Windows 프로그램을 돌리는 호환 계층, Windows 10으로 동작)에서 한글 Windows 기본 인코딩(cp949)으로 테스트 전체를 돌리고, `run_app.bat`으로 켠 앱을 브라우저로 끝까지 써 봤습니다. 자세한 기록은 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)의 'Windows 패키지 (1.1.1)'.
+
 ## 1.1.0 — 최종 장단점 분석과 보완 (2026-12-02)
 
 실제 2026-2 데이터로 장단점을 재서(탐색 시간·결과 점수, 화면 다시 그리기 시간, 테스트 범위, 어두운 화면, 개인정보 설정) 찾은 단점을 고쳤습니다. 측정값은 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)의 '최종 장단점 분석과 보완'에 있습니다.

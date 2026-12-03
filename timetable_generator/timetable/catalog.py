@@ -43,6 +43,7 @@ ROLE_COURSES = "courses"  # 개설강좌 목록
 ROLE_AREAS = "areas"  # 교양 편성표(교양영역 조회)
 
 _SAFE_NAME = re.compile(r"[\\\\/:*?\"<>|\x00-\x1f]")
+_PATH_SEPARATORS = re.compile(r"[\\\\/]")
 _SEMESTER_PATTERNS = tuple(re.compile(p) for p in config.SEMESTER_PATTERNS)
 _CODE_SYNONYMS = {normalize_header(w) for w in config.COLUMN_SYNONYMS["code"]}
 _AREA_SYNONYMS = {normalize_header(w) for w in config.AREA_COLUMN_SYNONYMS}
@@ -356,8 +357,16 @@ class SemesterStore:
 
     @staticmethod
     def safe_name(filename: str) -> str:
-        """보관용 파일 이름(경로 문자 제거)."""
-        name = _SAFE_NAME.sub("_", Path(filename).name).strip() or "upload"
+        """보관용 파일 이름: 경로(/ \\)를 떼고 쓸 수 없는 문자를 '_'로 바꾼다.
+
+        운영체제와 상관없이 같은 결과다(Path(...).name은 Windows에서 'a:'를 드라이브로 보고 잘라 낸다).
+        점뿐인 이름('..')은 쓰지 않고, Windows 장치 이름(CON, NUL 등)은 앞에 '_'를 붙인다.
+        """
+        name = _SAFE_NAME.sub("_", _PATH_SEPARATORS.split(filename)[-1]).strip()
+        if not name.strip("."):
+            return config.UPLOAD_FALLBACK_NAME
+        if name.split(".")[0].strip().upper() in config.WINDOWS_RESERVED_NAMES:
+            return f"_{name}"
         return name
 
     def file_path(self, semester_id: str, filename: str) -> Path:

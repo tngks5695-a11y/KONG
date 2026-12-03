@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
+# Windows 패키지 빌드 결과(tools/windows/build_portable.py)와 그 안에 들어가는 Python
+dist/
+/python/

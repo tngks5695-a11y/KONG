@@ -204,6 +204,21 @@ def test_safe_file_names(store: SemesterStore, sid: str) -> None:
     assert SemesterStore.safe_name("a:b*c?.csv") == "a_b_c_.csv"
 
 
+def test_safe_file_names_same_on_every_os(store: SemesterStore, sid: str) -> None:
+    """Windows 경로(\\, 드라이브)·점뿐인 이름·Windows 장치 이름도 운영체제와 상관없이 같은 보관 이름이 된다."""
+    assert SemesterStore.safe_name("..\\..\\evil.csv") == "evil.csv"
+    assert SemesterStore.safe_name("C:\\Users\\me\\개설강좌.xlsx") == "개설강좌.xlsx"
+    for dots in ("", ".", "..", " .. "):
+        assert SemesterStore.safe_name(dots) == config.UPLOAD_FALLBACK_NAME
+    assert store.file_path(sid, "..").parent == store.base / sid / config.SEMESTER_FILES_DIR
+    assert SemesterStore.safe_name("con.csv") == "_con.csv"
+    assert SemesterStore.safe_name("NUL") == "_NUL"
+    assert SemesterStore.safe_name("console.csv") == "console.csv"
+    entry = store.add_file(sid, "aux.xlsx", b"x", ROLE_COURSES)
+    assert entry.name == "_aux.xlsx"
+    assert store.read_file(sid, entry.name) == b"x"
+
+
 def test_later_file_replaces_same_section(store: SemesterStore, sid: str) -> None:
     """정정본을 올리면 같은 과목코드·분반은 새 내용으로, 새 강좌는 추가된다."""
     store.add_file(sid, "개설강좌.csv", csv_bytes(FIRST), ROLE_COURSES)

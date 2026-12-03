@@ -1,0 +1,41 @@
+# Windows 패키지(build_portable.py)에 넣는 패키지와 버전. 테스트한 버전을 그대로 고정한다(Windows 64비트, Python 3.13).
+# 앱이 직접 쓰는 것: streamlit, pandas, openpyxl(requirements.txt). numpy·pyarrow는 pandas·streamlit이 쓴다.
+streamlit==1.68.0
+pandas==3.0.5
+numpy==2.5.3
+openpyxl==3.1.5
+pyarrow==26.0.1
+# 위 패키지들이 쓰는 패키지
+altair==6.3.0
+anyio==4.15.1
+attrs==26.1.0
+certifi==2026.10.18
+charset-normalizer==3.5.1
+click==8.5.0
+et-xmlfile==2.0.0
+h11==0.16.0
+idna==3.20
+itsdangerous==2.2.0
+jinja2==3.1.6
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+markupsafe==3.0.3
+narwhals==2.30.0
+packaging==26.3
+pillow==13.0.0
+protobuf==7.36.1
+pydeck==0.9.3
+python-dateutil==2.9.0.post0
+python-multipart==0.0.32
+referencing==0.37.0
+requests==2.34.2
+rpds-py==2026.6.3
+six==1.17.0
+starlette==1.7.0
+typing-extensions==4.16.0
+urllib3==2.8.0
+uvicorn==0.54.0
+watchdog==7.1.1
+websockets==17.4
+# Windows에서만 필요한 것(pandas의 시간대 자료). 리눅스에서 pip로 받으면 빠지므로 직접 적는다.
+tzdata==2026.6

@@ -438,6 +438,14 @@ DEFAULT_DATA_HOME_NAME: Final[str] = ".timetable_generator"
 SEMESTERS_DIR: Final[str] = "semesters"
 SEMESTER_META_FILE: Final[str] = "meta.json"
 SEMESTER_FILES_DIR: Final[str] = "files"
+#: 올린 파일 이름이 비었거나 점뿐일 때 쓰는 보관용 이름.
+UPLOAD_FALLBACK_NAME: Final[str] = "upload"
+#: Windows에서 파일 이름으로 쓸 수 없는 장치 이름(확장자가 붙어도 안 됨). 이 이름이면 앞에 '_'를 붙여 보관한다.
+WINDOWS_RESERVED_NAMES: Final[frozenset[str]] = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+})
 
 #: 파일 이름에서 학기를 알아내는 패턴(앞에서부터). year·term(1/2) 또는 year·season.
 SEMESTER_PATTERNS: Final[tuple[str, ...]] = (

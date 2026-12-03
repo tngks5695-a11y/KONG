@@ -51,6 +51,7 @@ TIMETABLE_REAL_XLSX=/경로/개설강좌.xlsx python -m pytest -k real
 | `timetable/curriculum.py` | 졸업소요학점·학과 교육과정표·교양 목록 읽기, 과목 영역 자동 분류, 영역별 이수 현황 | 7 |
 | `data/curriculum/` | 편람에서 뽑은 졸업소요학점(2021~2026)·2026 학과 전공과목표·교양 목록, 2023 스마트인프라공학과 교육과정 | 7 |
 | `tools/curriculum/` | 편람 PDF → 위 데이터로 바꾸는 개발용 스크립트(pdfplumber 필요, 실행 의존성 아님) | 7 |
+| `tools/windows/` | Windows 패키지(압축 풀고 `run_app.bat` 더블클릭) 만들기: 공식 Windows용 Python + 고정 버전 패키지(`requirements-windows.txt`) | 1.1.1 |
 | `timetable/mock_data.py` | mock 개설강의 엑셀 생성기 (강좌마다 정답 슬롯 포함) | 1, 2 |
 | `benchmarks/bench_solver.py` | 가지치기 on/off·그룹 정렬 기준별 노드 수와 시간 측정 | 3 |
 | `tests/g1_fixture.py` | 실제 포털 파일과 같은 구조(헤더 36개, 2단 헤더, Y/N 컬럼)의 작은 엑셀. 값은 지어낸 것 | 2 |
@@ -547,3 +548,54 @@ streamlit run timetable/app.py
 |---|---|
 | `tests/test_solver_score.py` | 진행 알림(시간·노드·1위 점수가 늘어나는 순서, 결과는 알림이 없을 때와 같음) |
 | `tests/test_app.py` | 더 오래 찾기(버튼 → 60초로 다시 찾기), 조건 저장·새로고침·초기화, 고친 저장 파일(범위 밖 값 버림), 내 시간표 저장·다른 이름·비우기·되돌리기·새 시간표·열기·삭제, 담은 과목 검사(같은 과목 분반·시간 겹침 → 문제없는 것만), 공유 코드 불러오기(깨진 코드 안내), 졸업 요건 입학년도 → 시간표 만들기 입학년도 |
+
+## Windows 패키지 (1.1.1)
+
+요청: "Windows에서 압축 풀고 더블클릭하면 바로 실행되게". 1.1.0의 `run_app.bat`은 미리 설치한 Python 3.11 이상과, 처음 실행 때 패키지를 받을 인터넷이 있어야 했습니다.
+
+### 설계
+
+| 결정 | 이유 |
+|---|---|
+| 공식 Windows용 Python 3.13.17(nuget.org의 `python` 패키지)을 프로젝트의 `python` 폴더에 넣음 | Python Software Foundation 빌드(python.exe·vcruntime DLL 포함)라 설치 없이 폴더째 동작합니다. python.org 다운로드는 이 개발 환경에서 막혀 있어 같은 빌드를 nuget.org에서 받았습니다. 받은 파일의 SHA-512가 nuget.org 카탈로그에 공개된 값(2026-10-21 게시)과 같은 것을 확인하고, 스크립트에 SHA-256을 고정했습니다 |
+| Python 3.13, 패키지 버전 고정(`tools/windows/requirements-windows.txt`) | 리눅스에서 테스트한 버전 그대로입니다(streamlit 1.68.0, pandas 3.0.5, numpy 2.5.3, openpyxl 3.1.5, pyarrow 26.0.1 등 37개). pillow만 13.0.0입니다(리눅스의 13.0.0.post1은 Windows 휠이 없는 판) |
+| Windows 기준 의존 패키지 검사 | pip는 `--platform win_amd64`로 받아도 의존 조건(`sys_platform == "win32"` 같은 것)을 빌드하는 컴퓨터 기준으로 판단해 Windows에서만 필요한 패키지를 빠뜨립니다. 실제로 pandas의 `tzdata`가 빠져 목록에 직접 넣었고, 빌드할 때마다 모든 의존 조건을 Windows 기준으로 다시 확인합니다 |
+| 실행에 쓰지 않는 파일 빼기 | 테스트, C 헤더·소스, 링크용 `.lib`, 타입 정의(`.pyi`), Cython 소스, Jupyter 확장, `streamlit/.agents`(AI 코딩 도우미용 문서), pyarrow의 flight(원격 통신)·S3 모듈. DLL끼리 부르는 관계(PE import 표)를 확인해 다른 모듈이 불러오지 않는 것만 뺐습니다. 282MB → 205MB, 파일 4,553개 → 4,076개, zip 69.9MB |
+| 경로 길이 | Windows 기본 경로 한도는 260자입니다. zip 안에서 가장 긴 경로 165자(`streamlit/.agents/...`) → 124자. 보통 위치(다운로드·바탕 화면)에 풀면 한도에 걸리지 않습니다 |
+| `run_app.bat` 하나로 두 경우 | `python` 폴더가 있으면 그 Python, 없으면 설치된 Python으로 `.venv`. `-E -s`(PYTHONPATH 같은 환경 변수와 사용자 패키지를 무시해 다른 Python 설치의 영향을 받지 않음), `-X utf8`(한글 Windows의 기본 인코딩 cp949와 상관없이 UTF-8) |
+| 다시 만들 수 있게 | `tools/windows/build_portable.py`가 위 과정을 그대로 하고, zip은 git에 커밋된 파일(HEAD)로 만들며 날짜를 커밋 시각으로 맞춥니다. Linux·macOS·Windows 어디서나 돌아가고, 같은 커밋으로 두 번 만들면 zip의 SHA-256까지 같습니다 |
+
+### 찾아서 고친 문제
+
+| 문제 | 근거 | 해결 |
+|---|---|---|
+| 처음 실행 때 검은 창에서 이메일을 묻고, Enter를 누르기 전까지 화면이 열리지 않음(1.1.0의 `run_app.bat`도 같음) | Streamlit은 화면이 없는 리눅스에서만 `server.headless`가 기본으로 켜져 지금까지의 확인에서는 보이지 않았습니다. Windows처럼 `--server.headless false`로 켜면 "Welcome to Streamlit! … Email:"에서 멈추고 서버가 뜨지 않습니다 | `server.showEmailPrompt = false`: 같은 조건에서 바로 서버가 뜹니다 |
+| 서버가 모든 네트워크에 열림: Windows 방화벽 경고 창, 같은 와이파이의 다른 사람이 성적·시간표 화면에 들어올 수 있음 | Streamlit 기본값은 `server.address` 없음(모든 주소) | `server.address = "localhost"`: 같은 컴퓨터라도 다른 주소(네트워크 주소)로는 접속되지 않는 것을 확인 |
+| 올린 파일의 보관 이름이 운영체제마다 다름 | Windows Python으로 테스트를 돌리니 `a:b*c?.csv`가 리눅스에서는 `a_b_c_.csv`, Windows에서는 `b_c_.csv`(`Path.name`이 `a:`를 드라이브로 봄) | 경로 구분자(`/`, `\`)로 직접 나눠 어느 운영체제에서나 같은 이름. 점뿐인 이름(`..`)은 `upload`, Windows 장치 이름(CON·NUL·COM1 등)은 앞에 `_` |
+| zip을 연 채로 `run_app.bat`을 실행하거나 Python이 없으면 알아보기 힘든 오류 | Windows 탐색기는 zip 안의 파일을 그 파일만 임시 폴더에 풀어 실행 | 압축을 먼저 풀라는 안내, Python이 필요하다는 안내(배치 파일의 한글은 깨질 수 있어 영어로) |
+
+### 확인
+
+Windows PC가 없어 리눅스에서 Windows 프로그램을 돌리는 호환 계층인 Wine으로 확인했습니다(Windows 10으로 동작). 한글 Windows와 같게 한국어 로캘로 실행해 기본 인코딩이 cp949였습니다.
+
+- Ubuntu에 들어 있는 Wine 9.0은 쓰지 못했습니다. 환경 변수 TMPDIR가 있으면 시작하자마자 멈추고, 그것을 피해도 numpy가 부르는 UCRT 함수 `crealf`가 Wine 9.0에 없습니다(Wine 쪽 빈 곳이며 실제 Windows에는 있습니다). 설치 없이 푼 Wine 11.0으로 확인했습니다.
+
+| 확인 | 결과 |
+|---|---|
+| 패키지 불러오기 | Python 3.13.17 (MSC v.1944 64 bit), streamlit 1.68.0, pandas 3.0.5, numpy 2.5.3, pyarrow 26.0.1, openpyxl 3.1.5 |
+| 테스트 전체(Windows용 Python과 패키지, cp949, UTF-8 모드 끔) | 처음에 1개 실패(위의 파일 이름 문제) → 고친 뒤 626개 중 625개 통과, 1개 건너뜀(실제 포털 파일이 있을 때만 도는 것) |
+| `run_app.bat` 실행(`cmd /c run_app.bat`, 막 압축을 푼 상태) | 이메일 질문 없이 서버 시작, `localhost`에만 열림. 서버가 뜨기까지 처음 29.6초(Python이 캐시를 처음 만듦), 두 번째부터 7.7초(Wine에서 잰 값) |
+| `run_app.bat` 안내 | 배치 파일만 따로 풀린 경우(zip을 연 채 실행) → 압축을 먼저 풀라는 안내, Python이 없는 소스 패키지 → Python이 필요하다는 안내(`.venv`를 만들지 않음) |
+| 브라우저로 끝까지(처음 쓰는 사용자) | 예시 데이터(보관함에 한글 이름 폴더 `예시-mock`) → 시간표 만들기(결과 50개) → 엑셀 받기(요약·1위… 시트) → 편집·저장 → 공유 파일(.json) → 새로고침 → 개설강좌 엑셀(200강좌) 올려 새 학기 → 시간표 만들기(후보 99과목, 2.8초): 화면 오류 0, 브라우저 오류 0. 설정·학기 파일·저장한 시간표가 Windows 홈 폴더(`C:\Users\사용자이름\.timetable_generator`)에 남음 |
+
+### 한계
+
+- 실제 Windows PC에서는 돌려 보지 못했습니다. 실제 PC에서는 SmartScreen 경고와 백신 검사 때문에 첫 실행이 더 걸릴 수 있습니다.
+- 64비트(x64) Windows 10·11용입니다. 32비트 Windows에서는 돌지 않습니다.
+- Streamlit 1.36처럼 `server.showEmailPrompt`가 생기기 전 버전으로 소스를 실행하면 "설정을 모른다"는 안내가 한 줄 나옵니다(동작에는 영향 없음).
+
+### 테스트 (1.1.1에서 추가)
+
+| 파일 | 내용 |
+|---|---|
+| `tests/test_catalog.py` | 보관 이름이 운영체제와 상관없이 같음(Windows 경로·드라이브, 점뿐인 이름, Windows 장치 이름) |
