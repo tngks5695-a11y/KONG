@@ -1,6 +1,8 @@
 """추출 결과를 프로그램 데이터(data/curriculum/*.json)로 묶는다(개발용).
 사용: python -I bundle_curriculum.py <추출 폴더> <출력 폴더>"""
-import json, re, sys
+import json
+import re
+import sys
 from pathlib import Path
 
 src, dst = Path(sys.argv[1]), Path(sys.argv[2])

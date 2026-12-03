@@ -577,6 +577,27 @@ EXCEL_SHEET_NAME_MAX: Final[int] = 31
 #: 데이터 확인 탭에서 미리 보여 줄 행 수.
 PREVIEW_ROWS: Final[int] = 300
 
+#: 사이드바 숫자 칸의 처음 값·간격·최댓값. 저장해 둔 조건을 불러올 때도 이 범위로 검사한다.
+DEFAULT_MIN_MAJOR: Final[float] = 9.0
+CREDIT_STEP: Final[float] = 0.5
+CREDIT_FIELD_MAX: Final[float] = 24.0  # 전공 최소 학점·교양 최대 학점 칸의 최댓값
+WEIGHT_MAX: Final[float] = 5.0
+WEIGHT_STEP: Final[float] = 0.5
+MAX_TOP_K: Final[int] = 100  # '결과 개수' 칸의 최댓값
+MAX_TIMEOUT: Final[int] = 120  # '탐색 시간 제한(초)' 칸의 최댓값
+MAX_ONLINE_LIMIT: Final[int] = 10  # '원격·시간 없는 강좌 최대 수' 칸의 최댓값
+MAX_COURSES_LIMIT: Final[int] = 12  # '최대 과목 수' 칸의 최댓값
+MAX_RUN_LIMIT: Final[int] = 8  # '허용 연속 교시 N' 칸의 최댓값
+#: 엑셀로 내보낼 시간표를 처음에 몇 개 골라 둘지(보이는 결과의 앞에서부터).
+EXPORT_DEFAULT_COUNT: Final[int] = 5
+#: 단계 안내에 이름을 보여 줄 학과 수(나머지는 '외 n개').
+GUIDE_DEPTS_SHOWN: Final[int] = 2
+#: 읽은 학기 데이터를 메모리에 남겨 둘 개수(학기를 오갈 때 다시 읽지 않게).
+CATALOG_CACHE_ENTRIES: Final[int] = 8
+#: 표를 스크롤 없이 다 보이게 할 때의 줄 높이(Streamlit 표 기본값)와 여백(px).
+TABLE_ROW_PX: Final[int] = 35
+TABLE_PAD_PX: Final[int] = 3
+
 # ---------------------------------------------------------------------------
 # 9. 내 시간표·공유·일정·평점 (Phase 6)
 # ---------------------------------------------------------------------------
@@ -626,8 +647,9 @@ SHARE_MAX_JSON_BYTES: Final[int] = 200_000
 SHARE_MAX_COURSES: Final[int] = 40
 SHARE_ZLIB_LEVEL: Final[int] = 9
 
-#: 비교할 수 있는 시간표 수.
+#: 비교할 수 있는 시간표 수와 비교 화면에서 처음 골라 둘 수.
 COMPARE_MAX: Final[int] = 4
+COMPARE_DEFAULT: Final[int] = 2
 
 #: 공강 추출 기본 범위: 월~금, 1~9교시.
 FREE_DEFAULT_DAYS: Final[int] = 5
@@ -656,6 +678,12 @@ NO_CREDIT_GRADES: Final[tuple[str, ...]] = ("NP", "U")
 #: 취득 학점에서 빼는 평점 성적.
 FAILING_GRADES: Final[tuple[str, ...]] = ("F",)
 GPA_MAX: Final[float] = 4.5
+#: 목표 평점 계산 칸: 평점이 아직 없을 때 목표의 처음 값과 간격, '앞으로 평점을 받을 학점'의 최댓값·처음 값·간격.
+GPA_TARGET_DEFAULT: Final[float] = 3.5
+GPA_TARGET_STEP: Final[float] = 0.05
+GPA_REMAINING_MAX: Final[float] = 200.0
+GPA_REMAINING_DEFAULT: Final[float] = 18.0
+GPA_REMAINING_STEP: Final[float] = 1.0
 #: 2018학년도 2학기부터 재이수 교과목 성적은 A° 이하(2026-2 수강신청 안내문).
 RETAKE_MAX_GRADE: Final[str] = "A0"
 GPA_KINDS: Final[tuple[str, ...]] = ("전공", "교양", "기타")

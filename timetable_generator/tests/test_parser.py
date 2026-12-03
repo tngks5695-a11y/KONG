@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,8 +13,8 @@ from tests.g1_fixture import G1_FIRST_DATA_ROW, G1_ROWS
 from timetable import config
 from timetable.config import PeriodSchedule
 from timetable.loader import load_course_table
-from timetable.mock_data import generate_sections, write_variant_a, write_variant_b
-from timetable.models import TimeStatus, slots_to_mask
+from timetable.mock_data import MockSection, generate_sections, write_variant_a, write_variant_b
+from timetable.models import Course, TimeStatus, slots_to_mask
 from timetable.parser import (
     TimeParseError,
     build_courses,
@@ -196,7 +197,9 @@ def test_format_roundtrip_for_valid_cases() -> None:
     ("size", "writer"),
     [(config.MOCK_SMALL_SIZE, write_variant_a), (config.MOCK_LARGE_SIZE, write_variant_b)],
 )
-def test_mock_ground_truth(tmp_path: Path, size: int, writer) -> None:
+def test_mock_ground_truth(
+    tmp_path: Path, size: int, writer: Callable[[Sequence[MockSection], Path], None],
+) -> None:
     sections = generate_sections(size)
     path = tmp_path / "mock.xlsx"
     writer(sections, path)
@@ -320,7 +323,7 @@ def test_saturday_clash_masks_from_build_courses(g1_like_xlsx: Path) -> None:
     from tests.course_factory import make_course
     from timetable.models import slots_to_mask
 
-    def course(code: str, slots: dict[int, list[int]]):
+    def course(code: str, slots: dict[int, list[int]]) -> Course:
         built = make_course(code, slots=slots_of(slots))
         clash = 0
         for day, period in built.slots:

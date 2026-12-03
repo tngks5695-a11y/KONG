@@ -13,11 +13,11 @@ from timetable import config, solver
 from timetable.filters import CourseGroup, FilterOptions, apply_filters
 from timetable.loader import load_course_table
 from timetable.mock_data import generate_sections, write_variant_a
-from timetable.models import Category
+from timetable.models import Category, Course
 from timetable.parser import build_courses
 from timetable.scorer import ScoreOptions, Scorer
 from timetable.models import slot_bit as solver_slot_bit
-from timetable.solver import SolverOptions, order_groups, solve, violations
+from timetable.solver import SolveResult, SolverOptions, order_groups, solve, violations
 
 
 def _random_groups(rng: random.Random, count: int) -> list[CourseGroup]:
@@ -37,7 +37,7 @@ def _random_groups(rng: random.Random, count: int) -> list[CourseGroup]:
     return groups
 
 
-def listing(result) -> list[tuple]:
+def listing(result: SolveResult) -> list[tuple]:
     return [(c.keys, c.score) for c in result.combinations]
 
 
@@ -206,7 +206,7 @@ def test_saturday_day_and_night_periods_conflict() -> None:
     schedule = config.DEFAULT_PERIOD_SCHEDULE
     sat = config.SATURDAY_INDEX
 
-    def course(code: str, period: int, category: Category = Category.MAJOR):
+    def course(code: str, period: int, category: Category = Category.MAJOR) -> Course:
         base = make_course(code, slots={(sat, period)}, category=category)
         clash = 0
         for q in schedule.overlapping(sat, period):

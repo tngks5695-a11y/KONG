@@ -12,7 +12,9 @@ from tests.course_factory import MON, block, make_course
 from timetable import config
 from timetable.curriculum import (
     AREA_LABELS,
+    AuditResult,
     AuditRow,
+    Requirement,
     _kind_to_area,
     audit,
     base_departments,
@@ -34,7 +36,7 @@ from timetable.userdata import UserDataStore
 SMART_2023 = "2023|스마트인프라공학과|단일전공"
 
 
-def req(key: str = SMART_2023):
+def req(key: str = SMART_2023) -> Requirement:
     found = find_requirement(key)
     assert found is not None, key
     return found
@@ -170,7 +172,7 @@ def test_suggest_area_fits_requirement_structure() -> None:
 # ---------------------------------------------------------------------------
 
 
-def rows(result) -> dict[str, AuditRow]:
+def rows(result: AuditResult) -> dict[str, AuditRow]:
     return {row.key: row for row in result.rows}
 
 
@@ -219,7 +221,7 @@ def test_audit_planned_courses_and_general_cap() -> None:
     [(None, None, 0, 0, "-"), (6, None, 6, 0, "충족"), (6, None, 3, 3, "예정 포함 충족"), (6, None, 1, 2, "부족 3학점"),
      (24, 54, 57, 0, "상한 초과 3학점")],
 )
-def test_row_status(low, high, earned, planned, status) -> None:
+def test_row_status(low: int | None, high: int | None, earned: float, planned: float, status: str) -> None:
     assert AuditRow("x", "x", low, high, earned, planned).status == status
 
 

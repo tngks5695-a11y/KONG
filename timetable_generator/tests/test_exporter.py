@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from openpyxl import load_workbook
+from openpyxl.worksheet.worksheet import Worksheet
 
 from tests.course_factory import MON, SAT, TUE, block, make_course
 from timetable import config
@@ -21,11 +22,11 @@ REMOTE = make_course("G900", name="원격교양", category=Category.GENERAL)
 NIGHT = make_course("C300", name="야간실습", slots=block(SAT, 10, 11))
 
 
-def texts(sheet) -> list[str]:
+def texts(sheet: Worksheet) -> list[str]:
     return [c.value for row in sheet.iter_rows() for c in row if isinstance(c.value, str)]
 
 
-def merged(sheet) -> set[str]:
+def merged(sheet: Worksheet) -> set[str]:
     return {str(r) for r in sheet.merged_cells.ranges}
 
 

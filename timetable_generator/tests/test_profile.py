@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -52,7 +53,7 @@ def test_info_round_trip_and_validation() -> None:
     assert len(many.departments) == config.MY_DEPARTMENTS_MAX
 
 
-def test_userdata_keeps_other_settings(tmp_path) -> None:
+def test_userdata_keeps_other_settings(tmp_path: Path) -> None:
     store = UserDataStore(tmp_path)
     store.set_profile("2023|스마트인프라공학과|단일전공")
     store.set_links([("포털", "https://portal.example.ac.kr")])
@@ -81,7 +82,7 @@ def test_userdata_keeps_other_settings(tmp_path) -> None:
         (2023, "예시-mock", 4, None),  # 학기 id에서 연도를 모름
     ],
 )
-def test_grade_for(admission, semester, max_grade, expected) -> None:
+def test_grade_for(admission: int | None, semester: str, max_grade: int, expected: int | None) -> None:
     assert grade_for(admission, semester, max_grade) == expected
 
 
@@ -178,7 +179,7 @@ def test_completed_codes() -> None:
 
 
 
-def test_theme_setting(tmp_path) -> None:
+def test_theme_setting(tmp_path: Path) -> None:
     store = UserDataStore(tmp_path)
     assert store.theme() == config.DEFAULT_COLOR_THEME
     store.set_theme("파스텔")

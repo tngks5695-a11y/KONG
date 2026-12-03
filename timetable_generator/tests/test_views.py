@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from html.parser import HTMLParser
 
@@ -10,7 +11,7 @@ import pytest
 from tests.course_factory import MON, SAT, TUE, block, make_course
 from timetable import config
 from timetable.catalog import ROLE_COURSES, Semester, SourceFile
-from timetable.models import Category
+from timetable.models import Category, Course
 from timetable.solver import Combination
 from timetable.views import (
     alternatives_frame,
@@ -224,7 +225,7 @@ def test_course_filter() -> None:
     general = make_course("G1", name="글쓰기", category=Category.GENERAL, slots=block(MON, 3, 3), grade=[])
     courses = [second, third, other, general]
 
-    def names(keep) -> list[str]:
+    def names(keep: Callable[[Course], bool]) -> list[str]:
         return [c.name for c in courses if keep(c)]
 
     assert names(CourseFilter()) == ["자료구조", "운영체제", "회로이론", "글쓰기"]
@@ -287,7 +288,7 @@ def test_course_filter_time_window_and_credits() -> None:
     online = make_course("G1", name="원격", category=Category.GENERAL)
     courses = [monday, late, split, online]
 
-    def names(keep) -> list[str]:
+    def names(keep: Callable[[Course], bool]) -> list[str]:
         return [c.name for c in courses if keep(c)]
 
     assert names(CourseFilter(days=frozenset({MON}))) == ["월요일", "원격"]  # 수업이 모두 그 요일 안에

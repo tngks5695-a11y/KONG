@@ -279,6 +279,7 @@ def build(project: Path, out: Path) -> ZipSummary:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """명령줄 진입점: 패키지 zip을 만들고 위치·크기·가장 긴 경로를 알린다(성공하면 0)."""
     parser = argparse.ArgumentParser(description="Windows용 '압축 풀고 더블클릭' 패키지를 만든다.")
     parser.add_argument("--out", type=Path, default=Path("dist"), help="zip을 둘 폴더(기본: dist)")
     args = parser.parse_args(argv)

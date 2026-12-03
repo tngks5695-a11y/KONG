@@ -14,6 +14,7 @@ from timetable import config
 from timetable.catalog import (
     ROLE_AREAS,
     ROLE_COURSES,
+    CatalogData,
     SemesterName,
     SemesterStore,
     apply_areas,
@@ -77,7 +78,7 @@ def sid(store: SemesterStore) -> str:
     return store.ensure(SEMESTER).id
 
 
-def keys(data) -> set[tuple[str, str]]:
+def keys(data: CatalogData) -> set[tuple[str, str]]:
     return {c.key for c in data.courses}
 
 

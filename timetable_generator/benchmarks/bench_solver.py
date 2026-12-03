@@ -23,7 +23,7 @@ from timetable.loader import load_course_table  # noqa: E402
 from timetable.models import Course  # noqa: E402
 from timetable.parser import build_courses  # noqa: E402
 from timetable.scorer import Scorer  # noqa: E402
-from timetable.solver import GROUP_ORDERS, SolverOptions, solve  # noqa: E402
+from timetable.solver import GROUP_ORDERS, SolveResult, SolverOptions, solve  # noqa: E402
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 CSE = frozenset({"컴퓨터공학과"})
@@ -86,7 +86,7 @@ def load(source: str, real_path: Path | None) -> list[Course]:
     return build_courses(load_course_table(path).table).courses
 
 
-def row(label: str, result) -> str:
+def row(label: str, result: SolveResult) -> str:
     """표 한 줄."""
     status = f"시간 제한({result.elapsed_sec:.0f}초)에서 중단" if result.timed_out else "완료"
     return (
@@ -106,7 +106,7 @@ def score_table(real_path: Path | None, ui_timeout: float, off_timeout: float) -
     """선호도 점수 탐색: 점수 가지치기(branch and bound) on vs off. 15~18학점, 교양 상한 없음."""
     scorer = Scorer()
     cache: dict[str, list[Course]] = {}
-    print(f"\n### 선호도 점수 탐색 (15~18학점, 교양 상한 없음, 원격 최대 2, 상위 50개)\n")
+    print("\n### 선호도 점수 탐색 (15~18학점, 교양 상한 없음, 원격 최대 2, 상위 50개)\n")
     print(f"켬: 시간 제한 {ui_timeout:g}초(화면 기본값) / 끔: 시간 제한 {off_timeout:g}초\n")
     print("| 시나리오 | 전공 최소 | 켬: 시간(초) | 켬: 노드 | 켬: 상태 | 끔: 노드 | 끔: 상태 | 1위·50위 점수 |")
     print("|---|---:|---:|---:|---|---:|---|---|")

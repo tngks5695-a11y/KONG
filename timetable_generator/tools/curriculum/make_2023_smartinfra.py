@@ -1,6 +1,8 @@
 """보내 주신 '2023 스마트인프라공학과 교육과정표'(PDF)를 데이터로 옮긴다. 과목코드는 2026 편람·교양 목록에서 이름으로 찾는다.
 사용: python -I make_2023_smartinfra.py <data/curriculum 폴더>"""
-import json, re, sys
+import json
+import re
+import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
@@ -8,7 +10,8 @@ dept26 = json.loads((root / "courses_2026.json").read_text(encoding="utf-8"))["d
 general = json.loads((root / "general_courses.json").read_text(encoding="utf-8"))["courses"]
 
 
-def norm(name):
+def norm(name: str) -> str:
+    """비교용 이름: 영역·필수 표시와 기호·공백을 빼고, 로마 숫자(Ⅰ·Ⅱ)를 I·II로, 영문은 소문자로."""
     name = re.sub(r"\(\d영역\)|\(필수\)|[#*\s]", "", name)
     return name.replace("Ⅰ", "I").replace("Ⅱ", "II").lower()
 

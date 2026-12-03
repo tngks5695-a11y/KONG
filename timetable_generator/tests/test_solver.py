@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import itertools
 import random
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -26,13 +27,14 @@ from tests.course_factory import MON, THU, TUE, WED, block, group, make_course
 from timetable import config
 from timetable.filters import CourseGroup, FilterOptions, apply_filters
 from timetable.loader import load_course_table
-from timetable.models import Category
+from timetable.models import Category, Course
 from timetable.parser import build_courses
 from timetable.solver import (
     GROUP_ORDERS,
     ORDER_FEWEST_SECTIONS,
     ORDER_INPUT,
     ORDER_LARGEST_CREDITS,
+    SolveResult,
     SolverOptions,
     order_groups,
     solve,
@@ -70,11 +72,11 @@ HAND_ALL = HAND_9 | HAND_8
 HAND_OPTIONS = SolverOptions(min_credits=8, max_credits=9, top_k=100)
 
 
-def result_set(result) -> set[frozenset[tuple[str, str]]]:
+def result_set(result: SolveResult) -> set[frozenset[tuple[str, str]]]:
     return {frozenset(c.keys) for c in result.combinations}
 
 
-def assert_all_valid(result, options: SolverOptions) -> None:
+def assert_all_valid(result: SolveResult, options: SolverOptions) -> None:
     """생성된 모든 조합: 시간 중복 0, 그룹 중복 0, 학점 범위 등 제약 준수."""
     for c in result.combinations:
         assert violations(c.courses, options) == [], c.keys
@@ -142,7 +144,7 @@ def test_online_course_never_conflicts() -> None:
 WEIGHTS = {c.key: 2.0**i for i, c in enumerate((A1, A2, B1, C1, D1, D2, E1))}
 
 
-def weighted(courses) -> float:
+def weighted(courses: Sequence[Course]) -> float:
     """조합마다 점수가 모두 다른 테스트용 점수."""
     return sum(WEIGHTS[c.key] for c in courses)
 

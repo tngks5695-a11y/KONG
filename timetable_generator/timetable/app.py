@@ -111,19 +111,7 @@ CONSECUTIVE_MODES = {
 NIGHT_MODES = {"auto": "자동(학과에 맞춤)", "yes": "포함", "no": "제외"}
 WEEKDAYS = list(range(len(config.DAYS) - 1))  # 월~토
 ALL_PERIODS = list(range(config.MIN_PERIOD, config.MAX_PERIOD + 1))
-DEFAULT_MIN_MAJOR = 9.0
-WEIGHT_MAX = 5.0
-WEIGHT_STEP = 0.5
-CREDIT_STEP = 0.5
-MAX_TOP_K = 100
-MAX_TIMEOUT = 120
-CREDIT_FIELD_MAX = 24.0  # 전공 최소 학점·교양 최대 학점 칸의 최댓값
-MAX_ONLINE_LIMIT = 10  # '원격·시간 없는 강좌 최대 수' 칸의 최댓값
-MAX_COURSES_LIMIT = 12  # '최대 과목 수' 칸의 최댓값
-MAX_RUN_LIMIT = 8  # '허용 연속 교시 N' 칸의 최댓값
 CAMPUS_MODES = ("자동", "직접 선택")
-EXPORT_DEFAULT_COUNT = 5
-GUIDE_DEPTS_SHOWN = 2  # 단계 안내에 이름을 보여 줄 학과 수(나머지는 '외 n개')
 
 
 @st.cache_resource(show_spinner=False)
@@ -132,7 +120,7 @@ def get_store(root: str) -> SemesterStore:
     return SemesterStore(Path(root))
 
 
-@st.cache_resource(show_spinner="학기 데이터를 읽는 중…", max_entries=8)
+@st.cache_resource(show_spinner="학기 데이터를 읽는 중…", max_entries=config.CATALOG_CACHE_ENTRIES)
 def get_catalog(root: str, semester_id: str, signature: tuple) -> CatalogData:  # noqa: ARG001
     """학기 데이터를 읽어 합친다. signature가 바뀌면(파일·매핑 변경) 다시 읽는다."""
     return get_store(root).load(semester_id)
@@ -306,7 +294,7 @@ def condition_defaults() -> dict:
     """
     defaults = {
         "grades": [], "credits": (float(config.DEFAULT_MIN_CREDITS), float(config.DEFAULT_MAX_CREDITS)),
-        "min_major": DEFAULT_MIN_MAJOR, "free_days": [], "avoid": [], "campus_mode": "자동", "night": "auto",
+        "min_major": config.DEFAULT_MIN_MAJOR, "free_days": [], "avoid": [], "campus_mode": "자동", "night": "auto",
         "inc_general": True, "inc_other": False, "inc_remote": True, "inc_notime": False,
         "max_online": config.DEFAULT_MAX_ONLINE_COURSES, "max_general": 0.0, "max_courses": 0,
         "cons_mode": config.DEFAULT_CONSECUTIVE_MODE, "max_run": config.DEFAULT_MAX_CONSECUTIVE,
@@ -366,16 +354,16 @@ def saved_condition_rules() -> dict[str, Callable[[object], bool]]:
     학과·학년·입학년도는 내 정보(profile)로 따로 저장하고, 결과 찾기 글자는 남기지 않는다.
     """
     rules: dict[str, Callable[[object], bool]] = {
-        "credits": _is_credit_range, "min_major": _number(0.0, CREDIT_FIELD_MAX), "free_days": _members(WEEKDAYS),
+        "credits": _is_credit_range, "min_major": _number(0.0, config.CREDIT_FIELD_MAX), "free_days": _members(WEEKDAYS),
         "avoid": _members(ALL_PERIODS), "blocked_text": _is_short_text, "campus_mode": _one_of(CAMPUS_MODES),
         "night": _one_of(NIGHT_MODES), "inc_general": _is_flag, "inc_other": _is_flag, "inc_remote": _is_flag,
-        "inc_notime": _is_flag, "max_online": _number(0, MAX_ONLINE_LIMIT, integral=True),
-        "max_general": _number(0.0, CREDIT_FIELD_MAX), "max_courses": _number(0, MAX_COURSES_LIMIT, integral=True),
-        "cons_mode": _one_of(CONSECUTIVE_MODES), "max_run": _number(1, MAX_RUN_LIMIT, integral=True),
-        "lunch": _members(ALL_PERIODS), "early": _members(ALL_PERIODS), "top_k": _number(1, MAX_TOP_K, integral=True),
-        "timeout": _number(1, MAX_TIMEOUT, integral=True), "merge": _one_of(MERGE_MODES),
+        "inc_notime": _is_flag, "max_online": _number(0, config.MAX_ONLINE_LIMIT, integral=True),
+        "max_general": _number(0.0, config.CREDIT_FIELD_MAX), "max_courses": _number(0, config.MAX_COURSES_LIMIT, integral=True),
+        "cons_mode": _one_of(CONSECUTIVE_MODES), "max_run": _number(1, config.MAX_RUN_LIMIT, integral=True),
+        "lunch": _members(ALL_PERIODS), "early": _members(ALL_PERIODS), "top_k": _number(1, config.MAX_TOP_K, integral=True),
+        "timeout": _number(1, config.MAX_TIMEOUT, integral=True), "merge": _one_of(MERGE_MODES),
     }
-    rules.update({f"w_{key}": _number(0.0, WEIGHT_MAX) for key in config.SCORE_KEYS})
+    rules.update({f"w_{key}": _number(0.0, config.WEIGHT_MAX) for key in config.SCORE_KEYS})
     return rules
 
 
@@ -540,11 +528,11 @@ def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore
         st.sidebar.caption(f"{year}년 입학이면 이번 학기 {computed}학년입니다(휴학·편입이면 직접 고치세요){differs}.")
     remember_conditions(userdata, stored, sid, values["departments"], values["grades"])
     values["credits"] = st.sidebar.slider(
-        "학점 범위", 1.0, float(config.REG_MAX_WITH_CARRYOVER), step=CREDIT_STEP, key="credits",
+        "학점 범위", 1.0, float(config.REG_MAX_WITH_CARRYOVER), step=config.CREDIT_STEP, key="credits",
     )
     for warning in credit_warnings(*values["credits"], values["grades"]):
         st.sidebar.warning(warning)
-    values["min_major"] = st.sidebar.number_input("전공 최소 학점", 0.0, CREDIT_FIELD_MAX, step=CREDIT_STEP, key="min_major")
+    values["min_major"] = st.sidebar.number_input("전공 최소 학점", 0.0, config.CREDIT_FIELD_MAX, step=config.CREDIT_STEP, key="min_major")
     values["free_days"] = st.sidebar.multiselect(
         "공강 요일", WEEKDAYS, format_func=lambda d: config.DAYS[d], key="free_days", **search_kwargs(placeholder="없음"),
     )
@@ -598,11 +586,11 @@ def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore
         values["include_other"] = st.checkbox("일반선택·교직 등 포함", key="inc_other")
         values["include_remote"] = st.checkbox("원격 강좌 포함", key="inc_remote")
         values["include_no_time"] = st.checkbox("시간 없음·미정 강좌 포함", key="inc_notime")
-        values["max_online"] = st.number_input("원격·시간 없는 강좌 최대 수", 0, MAX_ONLINE_LIMIT, key="max_online")
+        values["max_online"] = st.number_input("원격·시간 없는 강좌 최대 수", 0, config.MAX_ONLINE_LIMIT, key="max_online")
         values["max_general"] = st.number_input(
-            "교양 최대 학점 (0이면 제한 없음)", 0.0, CREDIT_FIELD_MAX, step=CREDIT_STEP, key="max_general",
+            "교양 최대 학점 (0이면 제한 없음)", 0.0, config.CREDIT_FIELD_MAX, step=config.CREDIT_STEP, key="max_general",
         )
-        values["max_courses"] = st.number_input("최대 과목 수 (0이면 제한 없음)", 0, MAX_COURSES_LIMIT, key="max_courses")
+        values["max_courses"] = st.number_input("최대 과목 수 (0이면 제한 없음)", 0, config.MAX_COURSES_LIMIT, key="max_courses")
         areas = sorted(set(data.areas.values()))
         if areas:
             init_state(f"areas_{sid}", [], areas)
@@ -617,13 +605,13 @@ def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore
         st.caption("가중치가 클수록 그 항목을 더 중요하게 봅니다. 0이면 보지 않습니다.")
         for key in config.SCORE_KEYS:
             weights[key] = st.slider(
-                f"{config.SCORE_LABELS[key]} 가중치", 0.0, WEIGHT_MAX, step=WEIGHT_STEP, key=f"w_{key}",
+                f"{config.SCORE_LABELS[key]} 가중치", 0.0, config.WEIGHT_MAX, step=config.WEIGHT_STEP, key=f"w_{key}",
             )
         st.markdown("**점수 세부 설정**")
         values["consecutive_mode"] = st.radio(
             "연강", list(CONSECUTIVE_MODES), format_func=CONSECUTIVE_MODES.get, key="cons_mode"
         )
-        values["max_run"] = st.number_input("허용 연속 교시 N", 1, MAX_RUN_LIMIT, key="max_run")
+        values["max_run"] = st.number_input("허용 연속 교시 N", 1, config.MAX_RUN_LIMIT, key="max_run")
         values["lunch"] = st.multiselect(
             "점심시간 교시(하나라도 비면 점심 가능)", ALL_PERIODS, format_func=period_label, key="lunch",
             **search_kwargs(placeholder="없음"),
@@ -634,8 +622,8 @@ def conditions_section(data: CatalogData, courses: list, userdata: UserDataStore
     values["weights"] = weights
 
     with st.sidebar.expander("4. 결과 설정 (개수·시간 제한·묶기)"):
-        values["top_k"] = st.number_input("결과 개수", 1, MAX_TOP_K, key="top_k")
-        values["timeout"] = st.number_input("탐색 시간 제한(초)", 1, MAX_TIMEOUT, key="timeout")
+        values["top_k"] = st.number_input("결과 개수", 1, config.MAX_TOP_K, key="top_k")
+        values["timeout"] = st.number_input("탐색 시간 제한(초)", 1, config.MAX_TIMEOUT, key="timeout")
         values["merge"] = st.radio("결과 묶기", list(MERGE_MODES), format_func=MERGE_MODES.get, key="merge")
     remember_all_conditions(userdata, saved, sid)
     return values
@@ -832,12 +820,12 @@ def preview_section(combos: list, ranks: list[int], palette: tuple[str, ...] | N
 def export_section(
     data: CatalogData, combos: list, ranks: list[int] | None = None, palette: tuple[str, ...] | None = None
 ) -> None:
-    """결과를 엑셀로 내보내기(처음 값: 보이는 결과의 앞 EXPORT_DEFAULT_COUNT개)."""
+    """결과를 엑셀로 내보내기(처음 값: 보이는 결과의 앞 config.EXPORT_DEFAULT_COUNT개)."""
     st.subheader("엑셀로 내보내기")
     shown = ranks or list(range(1, len(combos) + 1))
     extra = {"placeholder": "내보낼 시간표 고르기"} if supports("multiselect", "placeholder") else {}
     picked = st.multiselect(  # 여기서는 '전부 선택' 줄이 쓸모 있어 그대로 둔다
-        "내보낼 시간표", list(range(1, len(combos) + 1)), default=shown[:EXPORT_DEFAULT_COUNT],
+        "내보낼 시간표", list(range(1, len(combos) + 1)), default=shown[:config.EXPORT_DEFAULT_COUNT],
         format_func=lambda r: f"{r}위", **extra,
     )
     if picked:
@@ -854,7 +842,7 @@ def export_section(
 def links_section(userdata: UserDataStore) -> None:
     """수강신청 바로가기 링크와 편집."""
     links = userdata.links()
-    for index, (name, url) in enumerate(links):
+    for name, url in links:
         st.sidebar.link_button(name, url)
     with st.sidebar.expander("바로가기 편집"):
         st.caption("2026-2 수강신청 안내문: 학교 홈페이지의 『수강신청 바로가기』로 접속해 신청합니다.")
@@ -947,8 +935,8 @@ EXTEND_KEY = "extend_search"
 
 
 def extended_timeout(current: float) -> float:
-    """'더 오래 찾기'의 시간 제한: 지금 제한의 몇 배와 기본 연장 시간 중 큰 쪽(최대 MAX_TIMEOUT초)."""
-    return float(min(MAX_TIMEOUT, max(config.EXTENDED_TIMEOUT_SEC, current * config.EXTENDED_TIMEOUT_FACTOR)))
+    """'더 오래 찾기'의 시간 제한: 지금 제한의 몇 배와 기본 연장 시간 중 큰 쪽(최대 config.MAX_TIMEOUT초)."""
+    return float(min(config.MAX_TIMEOUT, max(config.EXTENDED_TIMEOUT_SEC, current * config.EXTENDED_TIMEOUT_FACTOR)))
 
 
 def request_longer_search() -> None:
@@ -967,7 +955,7 @@ def start_guide(values: dict) -> bool:
     """만드는 순서와 지금 조건 요약, 본문 '시간표 만들기' 버튼(휴대폰에서는 사이드바가 접혀 있어서). 반환: 눌렀는지."""
     departments = values["departments"]
     if departments:
-        shown = departments[:GUIDE_DEPTS_SHOWN]
+        shown = departments[:config.GUIDE_DEPTS_SHOWN]
         dept_text = ", ".join(shown) + (f" 외 {len(departments) - len(shown)}개" if len(departments) > len(shown) else "")
     else:
         dept_text = "모든 학과(왼쪽에서 고르세요)"

@@ -385,7 +385,7 @@ def _showcase_plans(skeletons: Sequence[_Skeleton], rng: random.Random) -> list[
     specials = (
         [_Plan(KIND_ONLINE, text=t) for t in SHOWCASE_ONLINE_TEXTS]
         + [_Plan(KIND_MALFORMED, text=t) for t in SHOWCASE_MALFORMED_TEXTS]
-        + [_Plan(KIND_NIGHT, renderer=r, letters=l) for r, l in SHOWCASE_NIGHT]
+        + [_Plan(KIND_NIGHT, renderer=r, letters=letters) for r, letters in SHOWCASE_NIGHT]
         + [_Plan(KIND_EARLY, renderer=r) for r in SHOWCASE_EARLY]
     )
     for i, plan in zip(free, specials):

@@ -24,6 +24,7 @@ from timetable.filters import (
     REASON_PINNED,
     REASON_REMOTE,
     FilterOptions,
+    FilterResult,
     apply_filters,
     blocked_mask,
 )
@@ -55,11 +56,11 @@ COURSES = [
 ]
 
 
-def kept_keys(result) -> set[tuple[str, str]]:
+def kept_keys(result: FilterResult) -> set[tuple[str, str]]:
     return {c.key for g in result.groups for c in g.sections}
 
 
-def removed_reasons(result) -> dict[str, str]:
+def removed_reasons(result: FilterResult) -> dict[str, str]:
     return {f"{r.course.code}-{r.course.section}": r.reason for r in result.removed}
 
 

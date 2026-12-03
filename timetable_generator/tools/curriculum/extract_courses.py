@@ -7,10 +7,19 @@
 - 행은 교과목번호(7자리) 글자의 위치로 나눈 뒤 같은 높이 범위의 글자를 열마다 모으고,
 - 세로로 합친 '이수구분' 칸은 첫 열 칸의 위아래 범위로 과목에 붙인다(빈 칸이면 앞 쪽에서 이어짐).
 """
-import json, re, sys
+from __future__ import annotations
+
+import json
+import re
+import sys
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pdfplumber
+
+if TYPE_CHECKING:
+    from pdfplumber.page import Page
+    from pdfplumber.table import Table
 
 root, out = Path(sys.argv[1]), Path(sys.argv[2])
 CODE = re.compile(r"^\d{7}$")
@@ -19,7 +28,8 @@ CRED = re.compile(r"(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)"
 MARKS = {"*": "부전공필수", "☆": "평생교육사", "◆": "소단위전공", "#": "신설", "※": "기타"}
 
 
-def column_roles(table, words, header_bottom):
+def column_roles(table: Table, words: list[dict[str, Any]], header_bottom: float) -> list[tuple[float, float, str]]:
+    """표 칸의 세로선으로 열 경계를 정하고, 머리글 글자로 열마다 역할(code·name·term·credits 등)을 붙인다."""
     xs = sorted({round(c[0], 1) for c in table.cells} | {round(c[2], 1) for c in table.cells})
     bounds = []
     for left, right in zip(xs, xs[1:]):
@@ -51,7 +61,8 @@ def column_roles(table, words, header_bottom):
     return roles
 
 
-def kind_spans(page, table):
+def kind_spans(page: Page, table: Table) -> list[tuple[float, float, str]]:
+    """첫 열 칸(세로로 합친 '이수구분')마다 위·아래 위치와 글자를 위에서부터 돌려준다."""
     left = min(c[0] for c in table.cells)
     spans = []
     for cell in table.cells:
@@ -61,7 +72,8 @@ def kind_spans(page, table):
     return sorted(spans)
 
 
-def split_name(raw):
+def split_name(raw: str) -> tuple[str, str, list[str]]:
+    """'한글명(영문명)'과 표시 기호가 섞인 칸을 한글 이름(공백 없이), 영문 이름, 표시 기호의 뜻 목록으로 나눈다."""
     flags = sorted({MARKS[ch] for ch in raw if ch in MARKS})
     body = re.sub(r"[*☆◆#※]", "", raw).strip()
     m = re.match(r"^(.*?)\s*\((.*)\)?\s*$", body)
@@ -96,7 +108,7 @@ for pdf_path in sorted(root.glob("*/*.pdf")):
                 role_names = [r for _, _, r in roles]
                 if "code" not in role_names or "name" not in role_names:
                     continue
-                code_col = next((l, r) for l, r, role in roles if role == "code")
+                code_col = next((left, right) for left, right, role in roles if role == "code")
                 codes = [w for w in codes if code_col[0] - 1 <= w["x0"] < code_col[1]]
                 spans = kind_spans(page, table)
                 centers = [(w["top"] + w["bottom"]) / 2 for w in codes]

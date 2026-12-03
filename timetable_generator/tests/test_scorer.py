@@ -3,27 +3,28 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Iterable, Sequence
 
 import pytest
 
 from tests.course_factory import MON, SAT, TUE, WED, block, make_course
 from timetable import config
-from timetable.models import Category
+from timetable.models import Category, Course
 from timetable.scorer import ScoreOptions, Scorer
 
 LAST = config.MAX_PERIOD
 
 
-def c(code: str, slots, credits: float = 3):
+def c(code: str, slots: Iterable[tuple[int, int]], credits: float = 3) -> Course:
     """점수 테스트용 강좌(학점·이수구분은 점수와 무관)."""
     return make_course(code, "01", credits, Category.MAJOR, slots)
 
 
-def raw(scorer: Scorer, courses) -> dict[str, float]:
+def raw(scorer: Scorer, courses: Sequence[Course]) -> dict[str, float]:
     return {item.key: item.raw for item in scorer.breakdown(courses).items}
 
 
-def values(scorer: Scorer, courses) -> dict[str, float]:
+def values(scorer: Scorer, courses: Sequence[Course]) -> dict[str, float]:
     return {item.key: round(item.value, 9) for item in scorer.breakdown(courses).items}
 
 
@@ -169,7 +170,7 @@ def test_invalid_options(options: ScoreOptions) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _random_course(rng: random.Random, code: str):
+def _random_course(rng: random.Random, code: str) -> Course:
     day = rng.randrange(6)
     first = rng.randint(config.MIN_PERIOD, LAST - 1)
     return c(code, block(day, first, min(LAST, first + rng.randint(0, 3))))

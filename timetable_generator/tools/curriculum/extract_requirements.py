@@ -8,7 +8,12 @@
   한 칸에 값이 두 개("8 8", "- 22～")면 교직과정 변형 줄로 나눈다. 줄바꿈으로 갈라진 "69～9 3"은 69～93으로 붙인다.
 - 줄마다 합계를 검산해 맞지 않으면 check에 이유를 남긴다.
 """
-import difflib, json, re, sys
+from __future__ import annotations
+
+import difflib
+import json
+import re
+import sys
 from pathlib import Path
 
 import pdfplumber
@@ -30,11 +35,13 @@ COLLEGE = re.compile(r"○\s*(\S+(?:대학|학부|학과))")
 TILDES = str.maketrans({"～": "~", "∼": "~", "〜": "~", "–": "-"})
 
 
-def clean(text):
+def clean(text: str | None) -> str:
+    """공백을 모두 빼고 여러 물결표(～∼〜)를 '~'로, 줄표(–)를 '-'로 맞춘다."""
     return re.sub(r"\s+", "", (text or "").translate(TILDES))
 
 
-def key_for(path):
+def key_for(path: list[str]) -> str | None:
+    """머리글 경로(위 칸 → 아래 칸)를 표준 키('기초교양필수', '전공계', '졸업' 등)로 바꾼다. 모르는 경로는 None."""
     s = "/".join(path)
     if not path:
         return None
@@ -77,7 +84,8 @@ def key_for(path):
     return None
 
 
-def header_keys(rows):
+def header_keys(rows: list[list[str | None]]) -> tuple[list[str | None], list[list[str]]]:
+    """머리글 줄들로 열마다 경로를 만들고(병합 칸은 위 칸 범위 안에서만 옆으로 채움) 열별 표준 키와 경로를 돌려준다."""
     ncols = len(rows[0])
     paths = [[] for _ in range(ncols)]
     for row in rows:
@@ -96,7 +104,8 @@ def header_keys(rows):
 VALUE = re.compile(r"^(\d+)?(~)?(\d+)?$")
 
 
-def parse_value(token):
+def parse_value(token: str) -> list[int | None] | None:
+    """'8' → [8, 8], '12~' → [12, None], '1~11' → [1, 11]. '-'·빈칸·숫자 없는 글자는 None, 읽을 수 없으면 ValueError."""
     if token in ("", "-"):
         return None
     token = re.sub(r"(?<=\d)-(?=\d)", "~", token)  # "1-31" → "1~31"
@@ -115,7 +124,7 @@ def parse_value(token):
     return [low, high]
 
 
-def parse_cell(text):
+def parse_cell(text: str | None) -> tuple[list[list[int | None] | None], str]:
     """칸 → 값 목록(교직 변형이면 2개)."""
     raw = (text or "").translate(TILDES).strip()
     paren = re.fullmatch(r"(.+?)\((.+)\)", clean(raw))
@@ -144,7 +153,7 @@ def parse_cell(text):
     return [parse_value(clean(raw))], ""
 
 
-def fix_name(name):
+def fix_name(name: str) -> str:
     """세로 글자 '전기'가 '전공필수'로 읽힌 이름을 고친다(고친 이름이 아는 학과일 때만)."""
     if name.startswith("전공필수"):  # 이 편람에서 일관되게 나타나는 깨짐(전기전자…)
         name = "전기" + name[len("전공필수"):]
@@ -155,7 +164,8 @@ def fix_name(name):
     return name
 
 
-def match_dept(name):
+def match_dept(name: str) -> tuple[str | None, float]:
+    """아는 학과 이름 중 가장 비슷한 것과 비슷한 정도(0~1, 같으면 1.0)를 돌려준다."""
     norm = re.sub(r"[\s()·・]", "", name).replace("교직", "").replace("편입", "")
     if norm in KNOWN_NORM:
         return KNOWN_NORM[norm], 1.0
@@ -165,17 +175,21 @@ def match_dept(name):
     return KNOWN_NORM[best[0]], difflib.SequenceMatcher(None, norm, best[0]).ratio()
 
 
-def low(v):
+def low(v: list[int | None] | None) -> int:
+    """값의 최솟값(값이 없으면 0)."""
     return 0 if v is None else v[0]
 
 
-def high(v):
+def high(v: list[int | None] | None) -> int | None:
+    """값의 최댓값(값이 없으면 0, 상한이 없으면 None)."""
     return 0 if v is None else v[1]
 
 
-def check(values):
+def check(values: dict[str, list[int | None] | None]) -> list[str]:
+    """한 줄의 부분합이 합계(교양계·최소전공 소계·전공계·졸업)와 맞는지 검산해 맞지 않는 까닭을 모은다."""
     problems = []
-    def total(keys, use_high=False):
+
+    def total(keys: list[str], use_high: bool = False) -> int | None:
         out = 0
         for k in keys:
             v = values.get(k)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import replace
 
 import pytest
@@ -10,12 +11,12 @@ from tests.course_factory import MON, TUE, WED, block, group, make_course
 from timetable import config
 from timetable.filters import REASON_AREA, REASON_OCU, FilterOptions, apply_filters
 from timetable.models import Category, Course
-from timetable.solver import SolverOptions, layout_alternatives, solve, violations
+from timetable.solver import Combination, SolveResult, SolverOptions, layout_alternatives, solve, violations
 
 SIX = SolverOptions(min_credits=6, max_credits=6, min_major_credits=3, top_k=10)
 
 
-def general(code: str, slots=(), credits: float = 3, name: str | None = None) -> Course:
+def general(code: str, slots: Iterable[tuple[int, int]] = (), credits: float = 3, name: str | None = None) -> Course:
     return make_course(code, category=Category.GENERAL, slots=slots, credits=credits, name=name or f"교양{code}")
 
 
@@ -26,7 +27,7 @@ def ocu(code: str) -> Course:
 MAJOR = make_course("M1", slots=block(MON, 1, 3), name="자료구조")
 
 
-def by_layout(result) -> dict[int, object]:
+def by_layout(result: SolveResult) -> dict[int, Combination]:
     return {combo.time_mask: combo for combo in result.combinations}
 
 

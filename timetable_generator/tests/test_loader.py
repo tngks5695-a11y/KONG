@@ -6,6 +6,7 @@ import io
 from pathlib import Path
 from typing import Any, Sequence
 
+import pandas as pd
 import pytest
 from openpyxl import Workbook, load_workbook
 
@@ -34,8 +35,11 @@ from timetable.loader import (
     time_shape,
 )
 from tests.g1_fixture import G1_ROWS
-from timetable.mock_data import generate_sections, write_variant_a, write_variant_b
+from timetable.mock_data import MockSection, generate_sections, write_variant_a, write_variant_b
 from timetable.models import Category
+
+#: mock 파일 경로와 그 파일을 만든 정답 분반(모듈 범위 fixture가 돌려준다).
+MockFile = tuple[Path, list[MockSection]]
 
 BASIC_HEADER = ["과목코드", "분반", "과목명", "학점", "이수구분", "강의시간"]
 
@@ -52,7 +56,7 @@ def write_xlsx(path: Path, rows: Sequence[Sequence[Any]], sheet: str = "Sheet1")
 
 
 @pytest.fixture(scope="module")
-def small_mock(tmp_path_factory: pytest.TempPathFactory):
+def small_mock(tmp_path_factory: pytest.TempPathFactory) -> MockFile:
     """소형(A형) mock 파일과 정답."""
     sections = generate_sections(config.MOCK_SMALL_SIZE)
     path = tmp_path_factory.mktemp("mock") / "small.xlsx"
@@ -61,7 +65,7 @@ def small_mock(tmp_path_factory: pytest.TempPathFactory):
 
 
 @pytest.fixture(scope="module")
-def large_mock(tmp_path_factory: pytest.TempPathFactory):
+def large_mock(tmp_path_factory: pytest.TempPathFactory) -> MockFile:
     """대형(B형) mock 파일과 정답."""
     sections = generate_sections(config.MOCK_LARGE_SIZE)
     path = tmp_path_factory.mktemp("mock") / "large.xlsx"
@@ -236,11 +240,11 @@ def test_time_shape() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _index(table) -> dict[tuple[str, str], dict]:
+def _index(table: pd.DataFrame) -> dict[tuple[str, str], dict]:
     return {(r["code"], r["section"]): r for r in table.to_dict("records")}
 
 
-def test_small_mock_structure(small_mock) -> None:
+def test_small_mock_structure(small_mock: MockFile) -> None:
     path, sections = small_mock
     result = load_course_table(path)
     assert result.mapping.header_row == 4  # 제목 2행 + 빈 행 아래
@@ -254,7 +258,7 @@ def test_small_mock_structure(small_mock) -> None:
     assert not [i for i in result.issues if i.level == LEVEL_ERROR]
 
 
-def test_small_mock_values_match_truth(small_mock) -> None:
+def test_small_mock_values_match_truth(small_mock: MockFile) -> None:
     path, sections = small_mock
     rows = _index(load_course_table(path).table)
     for s in sections:
@@ -271,7 +275,7 @@ def test_small_mock_values_match_truth(small_mock) -> None:
         assert row["online_by_delivery"] is (s.delivery == "원격")
 
 
-def test_small_mock_continuation_rows(small_mock) -> None:
+def test_small_mock_continuation_rows(small_mock: MockFile) -> None:
     path, sections = small_mock
     result = load_course_table(path)
     merged = result.table[result.table["merged_rows"].map(len) > 0]
@@ -281,7 +285,7 @@ def test_small_mock_continuation_rows(small_mock) -> None:
     assert sum(1 for i in result.issues if i.level == LEVEL_INFO and "이어지는 행" in i.message) == len(merged)
 
 
-def test_small_mock_row_numbers_point_to_excel(small_mock) -> None:
+def test_small_mock_row_numbers_point_to_excel(small_mock: MockFile) -> None:
     path, _ = small_mock
     result = load_course_table(path)
     ws = load_workbook(path).active
@@ -290,7 +294,7 @@ def test_small_mock_row_numbers_point_to_excel(small_mock) -> None:
         assert ws.cell(row=row["row"], column=code_col).value == row["code"]
 
 
-def test_large_mock_structure(large_mock) -> None:
+def test_large_mock_structure(large_mock: MockFile) -> None:
     path, sections = large_mock
     result = load_course_table(path)
     m = result.mapping
@@ -302,7 +306,7 @@ def test_large_mock_structure(large_mock) -> None:
     assert not [i for i in result.issues if i.level in (LEVEL_ERROR, LEVEL_WARNING)]
 
 
-def test_large_mock_values_match_truth(large_mock) -> None:
+def test_large_mock_values_match_truth(large_mock: MockFile) -> None:
     path, sections = large_mock
     rows = _index(load_course_table(path).table)
     for s in sections:
@@ -317,7 +321,7 @@ def test_large_mock_values_match_truth(large_mock) -> None:
     assert categories["일반선택"] is Category.OTHER
 
 
-def test_file_like_source(small_mock) -> None:
+def test_file_like_source(small_mock: MockFile) -> None:
     path, _ = small_mock
     buffer = io.BytesIO(path.read_bytes())
     assert len(load_course_table(buffer).table) == config.MOCK_SMALL_SIZE
@@ -325,7 +329,7 @@ def test_file_like_source(small_mock) -> None:
     assert len(load_course_table(buffer).table) == config.MOCK_SMALL_SIZE
 
 
-def test_analyze_structure_report(small_mock) -> None:
+def test_analyze_structure_report(small_mock: MockFile) -> None:
     path, _ = small_mock
     report = analyze_structure(path)
     text = report.to_text()

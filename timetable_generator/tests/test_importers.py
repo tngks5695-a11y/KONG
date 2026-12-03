@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 import pandas as pd
@@ -103,7 +104,7 @@ def test_nine_digit_course_number(raw: str, expected: tuple) -> None:
 
 
 @pytest.mark.parametrize(("builder", "name"), [(make_docx, "시간표.docx"), (make_hwpx, "시간표.hwpx")])
-def test_document_tables_become_courses(builder, name: str) -> None:
+def test_document_tables_become_courses(builder: Callable[[], bytes], name: str) -> None:
     result = load_course_table(io.BytesIO(builder()), filename=name)
     assert result.format in (importers.FORMAT_DOCX, importers.FORMAT_HWPX)
     assert [t.used for t in result.tables] == [True, True]

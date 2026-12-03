@@ -96,9 +96,6 @@ PAGE_GRADUATION = "졸업 요건"
 PAGE_DATA = "데이터 확인"
 PAGES = (PAGE_GENERATOR, PAGE_EDITOR, PAGE_COMPARE, PAGE_AGENDA, PAGE_GPA, PAGE_GRADUATION, PAGE_DATA)
 SHARED_KEY = "shared_timetables"
-#: 표를 스크롤 없이 다 보이게 할 때의 줄 높이(Streamlit 표 기본값)와 여백.
-TABLE_ROW_PX = 35
-TABLE_PAD_PX = 3
 SEARCH_KEY = "search"
 KIND_NAMES = {Category.MAJOR: "전공", Category.GENERAL: "교양", Category.OTHER: "기타"}
 _FILE_UNSAFE = re.compile(r'[\\/:*?"<>|\s]+')
@@ -374,7 +371,7 @@ def _credit_cap(sid: str) -> float:
     default_max = float(st.session_state.get("credits", (0, config.REG_MAX_CREDITS))[1])
     init_state(f"add_max_{sid}", default_max)
     left, _ = st.columns([1, 3])
-    value = left.number_input("학점 상한", 1.0, float(config.REG_MAX_WITH_CARRYOVER), step=0.5, key=f"add_max_{sid}",
+    value = left.number_input("학점 상한", 1.0, float(config.REG_MAX_WITH_CARRYOVER), step=config.CREDIT_STEP, key=f"add_max_{sid}",
                               help="이 학점을 넘는 강좌는 후보에서 빼고, 담은 과목을 더할 때도 이 상한을 지킵니다.")
     return float(value)
 
@@ -524,7 +521,7 @@ def _custom_course_section(ctx: AppContext, draft: dict, courses: list[Course]) 
         with st.form(f"custom_form_{sid}", clear_on_submit=True):
             name = st.text_input("과목명 *", max_chars=config.TEXT_FIELD_MAX)
             a, b, c = st.columns(3)
-            credits = a.number_input("학점", 0.0, config.CUSTOM_MAX_CREDITS, config.CUSTOM_DEFAULT_CREDITS, 0.5)
+            credits = a.number_input("학점", 0.0, config.CUSTOM_MAX_CREDITS, config.CUSTOM_DEFAULT_CREDITS, config.CREDIT_STEP)
             category = b.selectbox("이수구분", config.CUSTOM_CATEGORY_CHOICES)
             professor = c.text_input("담당교수", max_chars=config.TEXT_FIELD_MAX)
             room = st.text_input("강의실", max_chars=config.TEXT_FIELD_MAX)
@@ -742,7 +739,7 @@ def compare_page(ctx: AppContext) -> None:
     labels = list(sources)
     previous = st.session_state.get("compare_choice")
     st.session_state["compare_choice"] = (
-        labels[: min(2, len(labels))] if previous is None else [v for v in previous if v in labels][: config.COMPARE_MAX]
+        labels[: config.COMPARE_DEFAULT] if previous is None else [v for v in previous if v in labels][: config.COMPARE_MAX]
     )
     chosen = st.multiselect(
         f"비교할 시간표 (최대 {config.COMPARE_MAX}개)", labels, max_selections=config.COMPARE_MAX, key="compare_choice",
@@ -887,7 +884,7 @@ def gpa_page(ctx: AppContext) -> None:
             "학기": st.column_config.TextColumn(help="예: 2025-1"),
             "과목명": st.column_config.TextColumn(),
             "과목코드": st.column_config.TextColumn(help="개설강좌의 7자리 과목코드. 있으면 졸업 영역을 정확히 찾습니다."),
-            "학점": st.column_config.NumberColumn(min_value=0.0, max_value=config.COURSE_MAX_CREDITS, step=0.5),
+            "학점": st.column_config.NumberColumn(min_value=0.0, max_value=config.COURSE_MAX_CREDITS, step=config.CREDIT_STEP),
             "성적": st.column_config.SelectboxColumn(options=list(GRADE_CHOICES)),
             "구분": st.column_config.SelectboxColumn(options=list(config.GPA_KINDS)),
             "졸업 영역": st.column_config.SelectboxColumn(
@@ -937,8 +934,13 @@ def gpa_page(ctx: AppContext) -> None:
 
     with st.expander("목표 평점 계산"):
         a, b = st.columns(2)
-        target = a.number_input("목표 평점평균", 0.0, config.GPA_MAX, min(config.GPA_MAX, round(stats.gpa or 3.5, 2)), 0.05)
-        remaining = b.number_input("앞으로 평점을 받을 학점", 0.0, 200.0, 18.0, 1.0)
+        target = a.number_input(
+            "목표 평점평균", 0.0, config.GPA_MAX, min(config.GPA_MAX, round(stats.gpa or config.GPA_TARGET_DEFAULT, 2)),
+            config.GPA_TARGET_STEP,
+        )
+        remaining = b.number_input(
+            "앞으로 평점을 받을 학점", 0.0, config.GPA_REMAINING_MAX, config.GPA_REMAINING_DEFAULT, config.GPA_REMAINING_STEP,
+        )
         need = needed_average(stats, target, remaining)
         if need is None:
             st.caption("앞으로 들을 학점을 입력하세요.")
@@ -1120,7 +1122,7 @@ def graduation_page(ctx: AppContext) -> None:
         }
         for row in result.rows
     ])
-    st.dataframe(table, hide_index=True, height=(len(table) + 1) * TABLE_ROW_PX + TABLE_PAD_PX, column_config={
+    st.dataframe(table, hide_index=True, height=(len(table) + 1) * config.TABLE_ROW_PX + config.TABLE_PAD_PX, column_config={
         "진행": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d%%"),
     })
 

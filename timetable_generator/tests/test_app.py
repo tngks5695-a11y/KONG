@@ -5,11 +5,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from timetable.catalog import ROLE_COURSES, SemesterName, SemesterStore
+
+if TYPE_CHECKING:
+    from streamlit.testing.v1 import AppTest
+    from streamlit.testing.v1.element_tree import Button
 
 testing = pytest.importorskip("streamlit.testing.v1")
 
@@ -32,18 +38,18 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
-def run_app() -> "testing.AppTest":
+def run_app() -> AppTest:
     app = testing.AppTest.from_file(str(APP), default_timeout=TIMEOUT_SEC)
     app.run()
     assert not app.exception, app.exception
     return app
 
 
-def button(app, label: str):
+def button(app: AppTest, label: str) -> Button:
     return next(b for b in app.button if b.label.startswith(label))
 
 
-def captions(app) -> str:
+def captions(app: AppTest) -> str:
     return "\n".join(c.value for c in app.caption)
 
 
@@ -96,11 +102,11 @@ def test_uploaded_semester_is_applied(home: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def by_label(elements, label: str):
+def by_label(elements: Iterable[Any], label: str) -> Any:
     return next(e for e in elements if e.label == label)
 
 
-def start_demo_search(app) -> None:
+def start_demo_search(app: AppTest) -> None:
     button(app, "예시 데이터").click().run()
     departments = app.sidebar.multiselect[0]
     departments.set_value([departments.options[0]]).run()
@@ -566,7 +572,7 @@ def test_tampered_saved_conditions_are_ignored(home: Path) -> None:
 DEMO = "예시-mock"  # 예시 학기 id
 
 
-def metric(app, label: str) -> str:
+def metric(app: AppTest, label: str) -> str:
     return {m.label: m.value for m in app.metric}[label]
 
 
