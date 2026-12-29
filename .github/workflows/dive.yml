@@ -17,7 +17,7 @@ jobs:
       # 가짜 기록이 빠진 배포용 앱도 빌드되는지 봐요.
       - run: xcodebuild build -quiet -project DiveLog.xcodeproj -scheme DiveLog -configuration Release -destination "generic/platform=iOS" -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO
   screens:
-    runs-on: macos-26
+    runs-on: ${{ matrix.ios == 18 && 'macos-15' || 'macos-26' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -27,11 +27,13 @@ jobs:
           - { look: dark, test: testEveryScreen }
           - { look: large, test: testEveryScreen }
           - { look: write, test: testWriteAndDelete }
+          # 지원하는 가장 낮은 버전
+          - { look: ios18, test: testEveryScreen, ios: 18 }
     steps:
       - uses: actions/checkout@v6
       # 가상 iPhone은 켜는 데 몇 분 걸려서 빌드와 동시에 켜요.
       - run: |
-          PHONE=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key)[] | select(.key | contains("iOS")) | .value[] | select(.name == "iPhone 17 Pro") | .udid] | last')
+          PHONE=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key)[] | select(.key | contains("iOS-${{ matrix.ios || 26 }}")) | .value[] | select(.name | test("^iPhone 1[67] Pro$")) | .udid] | last')
           echo "PHONE=$PHONE" >> "$GITHUB_ENV"
           xcrun simctl boot "$PHONE"
       - run: xcodebuild build-for-testing -quiet -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData
