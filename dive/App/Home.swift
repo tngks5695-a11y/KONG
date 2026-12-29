@@ -157,6 +157,8 @@ private struct MonthChart: View {
                 }
         }
         .chartYAxis(.hidden)
+        // 글자가 커져도 맨 오른쪽 달이 잘리지 않게
+        .chartXScale(range: .plotDimension(padding: 8))
         .chartXAxis {
             // 이번 달부터 거꾸로 한 달 걸러 적어요.
             AxisMarks(values: .stride(by: .month)) { value in

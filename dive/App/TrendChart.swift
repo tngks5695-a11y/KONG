@@ -27,7 +27,7 @@ struct TrendChart: View {
                     .foregroundStyle(Color.sub)
                     // 점이 평균보다 아래에 있는 쪽에 적어야 선과 겹치지 않아요.
                     .annotation(position: .top, alignment: (points.last?.y ?? 0) < average ? .trailing : .leading, spacing: 2) {
-                        Text("평균 \(yText(average))").font(.footnote).foregroundStyle(Color.text)
+                        Text("평균 \(yText(average))").font(.footnote).foregroundStyle(Color.text).padding(.trailing, 12)
                     }
                 ForEach(points) { point in
                     LineMark(x: .value(xName, point.x), y: .value(yName, point.y))
