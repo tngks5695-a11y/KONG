@@ -1,0 +1,20 @@
+name: dive
+on:
+  push:
+    branches: [claude/sweet-euler-6yqfuz]
+    paths: ['dive/**', '.github/workflows/dive.yml']
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          xcodebuild -version
+          ls /Applications | grep -i xcode
+          xcrun simctl list runtimes devices available | grep -iE "iOS|iPhone" | head -40
+          mkdir out && xcodebuild -version > out/xcode.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: out, path: out }
