@@ -5,8 +5,9 @@ final class Screenshots: XCTestCase {
     /// 사진 이름 앞에 붙는 말. 밝기와 글자 크기는 dive.yml이 시뮬레이터에 미리 맞춰 둬요.
     private let look = ProcessInfo.processInfo.environment["LOOK"] ?? "light"
 
-    /// 새로 설치한 앱에서 직접 쓰고, 고치고, 공기 기록을 넣고, 껐다 켜고, 지우기까지. 진짜 저장소를 써요.
+    /// 처음 켠 앱에서 직접 쓰고, 고치고, 공기 기록을 넣고, 껐다 켜고, 지우기까지. 진짜 저장소를 써요.
     @MainActor func testWriteAndDelete() {
+        _ = launch(["-sample"]) // 앞 시험이 바꾼 설정을 비워요.
         let app = launch([])
         for title in ["안전 안내 보기", "알겠어요, 계속하기", "시작하기"] { app.buttons[title].tap() }
         XCTAssertTrue(app.has("아직 기록이 없어요"))

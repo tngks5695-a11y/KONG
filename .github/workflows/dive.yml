@@ -23,13 +23,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { look: light, test: testEveryScreen }
-          - { look: dark, test: testEveryScreen }
-          - { look: large, test: testEveryScreen }
-          - { look: write, test: testWriteAndDelete }
+          # 쓰기 시험은 이름순으로 화면 시험 다음에 돌아요. 막 켠 가상 iPhone은 1분까지 멈춰서 누른 것을 놓쳐요.
+          - { look: light, tests: Screenshots }
+          - { look: dark, tests: Screenshots/testEveryScreen }
+          - { look: large, tests: Screenshots/testEveryScreen }
           # 지원하는 가장 낮은 버전과 가장 작은 화면
-          - { look: ios18, test: testEveryScreen, ios: 18, phone: iPhone SE (3rd generation) }
-          - { look: ios18write, test: testWriteAndDelete, ios: 18, phone: iPhone SE (3rd generation) }
+          - { look: ios18, tests: Screenshots, ios: 18, phone: iPhone SE (3rd generation) }
     steps:
       - uses: actions/checkout@v6
       # 가상 iPhone은 켜는 데 몇 분 걸려서 빌드와 동시에 켜요.
@@ -45,7 +44,7 @@ jobs:
             dark) xcrun simctl ui "$PHONE" appearance dark ;;
             large) xcrun simctl ui "$PHONE" content_size accessibility-extra-large ;;
           esac
-      - run: xcodebuild test-without-building -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData -only-testing:UITests/Screenshots/${{ matrix.test }} -resultBundlePath out.xcresult
+      - run: xcodebuild test-without-building -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData -only-testing:UITests/${{ matrix.tests }} -resultBundlePath out.xcresult
         env:
           TEST_RUNNER_LOOK: ${{ matrix.look }}
       # 아티팩트를 내려받을 수 없는 곳에서도 보려고 화면 사진을 로그에 글자로 남겨요.
