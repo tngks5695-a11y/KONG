@@ -161,7 +161,7 @@ private struct MonthChart: View {
             // 이번 달부터 거꾸로 한 달 걸러 적어요.
             AxisMarks(values: .stride(by: .month)) { value in
                 if value.index % 2 == 1 {
-                    AxisValueLabel(format: .dateTime.month(.defaultDigits), centered: true)
+                    AxisValueLabel(format: .dateTime.month(.defaultDigits), centered: true).foregroundStyle(Color.sub)
                 }
             }
         }

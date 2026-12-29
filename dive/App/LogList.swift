@@ -17,7 +17,7 @@ struct LogList: View {
                             NavigationLink { LogDetail(dive: dive) } label: { LogRow(dive: dive) }
                                 .logRowStyle()
                                 .swipeActions {
-                                    Button("지우기") { deleting = dive }.tint(Color.warn)
+                                    Button("지우기") { deleting = dive }.tint(Color.delete)
                                 }
                         }
                     } header: {

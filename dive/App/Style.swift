@@ -2,7 +2,9 @@ import SwiftUI
 
 extension Color {
     static let brand = Color(light: 0x3182F6, dark: 0x5B9DFB)
+    /// 흰 글자를 얹는 면은 어두운 화면에서도 밝히지 않아요.
     static let button = Color(light: 0x3182F6, dark: 0x3182F6)
+    static let delete = Color(light: 0xF04452, dark: 0xF04452)
     static let title = Color(light: 0x191F28, dark: 0xF2F4F6)
     static let text = Color(light: 0x4E5968, dark: 0xC3C9D1)
     /// 흰 배경 위에서만 써요. 회색 면 위에서는 대비가 모자라서(4.19:1) `text`를 써요.

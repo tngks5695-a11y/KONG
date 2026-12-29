@@ -88,7 +88,11 @@ struct PlacesView: View {
                             }
                         }
                     }
-                    .onMapCameraChange { span = $0.region.span.latitudeDelta }
+                    .onMapCameraChange {
+                        // 자동 맞춤을 그대로 두면 점을 묶을 때마다 지도가 다시 움직여서 깜빡일 수 있어요.
+                        if camera == .automatic { camera = .region($0.region) }
+                        span = $0.region.span.latitudeDelta
+                    }
                     .plotText()
                     .frame(height: 320)
                     .clipShape(.rect(cornerRadius: 20))

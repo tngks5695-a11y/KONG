@@ -57,12 +57,12 @@ struct DepthChart: View {
             .chartYAxis {
                 AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
                     AxisGridLine().foregroundStyle(Color.panel)
-                    AxisValueLabel { if let depth = value.as(Double.self) { Text("\(Int(depth))\(units.depthUnit)") } }
+                    AxisValueLabel { if let depth = value.as(Double.self) { Text("\(Int(depth))\(units.depthUnit)") } }.foregroundStyle(Color.sub)
                 }
             }
             .chartXAxis {
                 AxisMarks(values: .automatic(desiredCount: 5)) { value in
-                    AxisValueLabel { if let minute = value.as(Double.self) { Text("\(Int(minute))분") } }
+                    AxisValueLabel { if let minute = value.as(Double.self) { Text("\(Int(minute))분") } }.foregroundStyle(Color.sub)
                 }
             }
             // 손을 떼면 nil이 오는데, 마지막에 본 순간은 남겨 둬요.

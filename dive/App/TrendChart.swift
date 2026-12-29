@@ -48,16 +48,16 @@ struct TrendChart: View {
         .chartYScale(domain: .automatic(includesZero: false))
         .chartXAxis {
             AxisMarks { value in
-                if let x = value.as(Double.self), x == x.rounded() { AxisValueLabel() }
+                if let x = value.as(Double.self), x == x.rounded() { AxisValueLabel().foregroundStyle(Color.sub) }
             }
         }
         .chartYAxis {
             AxisMarks { value in
                 AxisGridLine().foregroundStyle(Color.panel)
-                AxisValueLabel { if let y = value.as(Double.self) { Text(yText(y)) } }
+                AxisValueLabel { if let y = value.as(Double.self) { Text(yText(y)) } }.foregroundStyle(Color.sub)
             }
         }
-        .chartXAxisLabel(xName)
+        .chartXAxisLabel { Text(xName).foregroundStyle(Color.sub) }
         .chartXSelection(value: Binding(
             get: { points.first { $0.id == picked }?.x },
             set: { x in
