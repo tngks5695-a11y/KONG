@@ -4,24 +4,31 @@ on:
     paths: ['dive/**', '.github/workflows/dive.yml']
 permissions:
   contents: read
+defaults:
+  run:
+    working-directory: dive
 jobs:
-  ios:
+  core:
     runs-on: macos-26
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: dive
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: 계산 테스트
-        run: swift test
-      - name: 앱 빌드
-        run: xcodebuild build-for-testing -quiet -project DiveLog.xcodeproj -scheme DiveLog -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath DerivedData
-      - name: 화면 테스트
-        run: xcodebuild test-without-building -project DiveLog.xcodeproj -scheme DiveLog -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -derivedDataPath DerivedData -resultBundlePath out.xcresult
+      - run: swift test
+  screens:
+    runs-on: macos-26
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [testLight, testDark, testLargeText, testWriteAndDelete]
+    steps:
+      - uses: actions/checkout@v4
+      - run: >
+          xcodebuild test -project DiveLog.xcodeproj -scheme DiveLog
+          -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
+          -only-testing:UITests/Screenshots/${{ matrix.test }} -resultBundlePath out.xcresult
       # 아티팩트를 내려받을 수 없는 곳에서도 보려고 화면 사진을 로그에 글자로 남겨요.
-      - name: 화면 사진
-        if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() }}
         run: |
           xcrun xcresulttool export attachments --path out.xcresult --output-path shots
           python3 - <<'PY'
@@ -36,4 +43,4 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: { name: screens, path: dive/shots/*.jpg }
+        with: { name: '${{ matrix.test }}', path: dive/shots/*.jpg }

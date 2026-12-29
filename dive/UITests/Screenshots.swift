@@ -2,16 +2,16 @@ import XCTest
 
 /// 가짜 기록 20개로 켜서 모든 화면을 열어 보고 사진을 남겨요.
 final class Screenshots: XCTestCase {
-    @MainActor func test1Light() { tour("light", .light) }
+    @MainActor func testLight() { tour("light", .light) }
 
-    @MainActor func test2Dark() { tour("dark", .dark) }
+    @MainActor func testDark() { tour("dark", .dark) }
 
-    @MainActor func test3LargeText() {
+    @MainActor func testLargeText() {
         tour("large", .light, ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
     }
 
     /// 직접 쓰고, 공기 기록을 넣고, 지우기까지
-    @MainActor func test4WriteAndDelete() {
+    @MainActor func testWriteAndDelete() {
         let app = launch(.light)
         passOnboarding(app)
         XCTAssertTrue(app.has("12깡"))
