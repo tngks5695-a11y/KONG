@@ -15,7 +15,7 @@ final class Screenshots: XCTestCase {
         app.buttons["기록 가져오기"].tap()
         app.card("직접 쓰기").tap()
         app.type("범섬", into: "장소")
-        app.type("81", into: "최대 수심")
+        app.type("16", into: "최대 수심")
         app.type("40", into: "시간")
         shot("write-2-new")
         app.buttons["기록 저장하기"].tap()
@@ -28,17 +28,17 @@ final class Screenshots: XCTestCase {
         XCTAssertTrue(app.has("18.0m"))
 
         app.buttons["공기 기록 넣기"].tap()
-        app.type("50", into: "시작 압력")
-        app.type("200", into: "끝 압력")
+        app.type("20", into: "시작 압력")
+        app.type("60", into: "끝 압력")
         XCTAssertTrue(app.has("끝 압력은 시작 압력보다 작아야 해요."))
         XCTAssertFalse(app.buttons["공기 기록 저장하기"].isEnabled)
         app.type("0", into: "시작 압력")
         app.type("12", into: "평균 수심")
-        // (500 - 200) × 11.1 ÷ 40 ÷ 2.2
-        XCTAssertTrue(app.has("분당 37.8L"))
+        // (200 - 60) × 11.1 ÷ 40 ÷ 2.2
+        XCTAssertTrue(app.has("분당 17.7L"))
         shot("write-3-air")
         app.buttons["공기 기록 저장하기"].tap()
-        XCTAssertTrue(app.has("500bar → 200bar"))
+        XCTAssertTrue(app.has("200bar → 60bar"))
         shot("write-4-detail")
 
         app.type("2", into: "장소 이름")
@@ -48,7 +48,7 @@ final class Screenshots: XCTestCase {
         app.launch()
         shot("write-5-again")
         XCTAssertTrue(app.has("1깡"))
-        XCTAssertTrue(app.has("분당 37.8L"))
+        XCTAssertTrue(app.has("분당 17.7L"))
         XCTAssertTrue(app.has("범섬2"))
 
         app.tabBars.buttons["기록"].tap()
