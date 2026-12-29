@@ -1,4 +1,4 @@
-# 임시: 가장 작은 화면(iPhone SE)에서 깨지는 곳이 없는지 한 번 보고 지워요.
+# 임시: 키보드가 떠 있을 때 어디를 끌어야 화면이 올라가는지 한 번 재고 지워요.
 name: small
 on:
   push:
@@ -10,48 +10,90 @@ defaults:
     working-directory: dive
 jobs:
   screens:
-    runs-on: macos-15
+    runs-on: ${{ matrix.ios == 18 && 'macos-15' || 'macos-26' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { look: smallwrite, test: testWriteAndDelete, ios: 18 }
+          - { look: pro, ios: 26, phone: iPhone 17 Pro }
+          - { look: se, ios: 18, phone: iPhone SE (3rd generation) }
+          - { look: protall, ios: 26, phone: iPhone 17 Pro, tall: 1 }
+          - { look: setall, ios: 18, phone: iPhone SE (3rd generation), tall: 1 }
     steps:
       - uses: actions/checkout@v6
-      - run: |
+      - env: { TALL: '${{ matrix.tall }}' }
+        run: |
           python3 - <<'PY'
-          p = 'UITests/Screenshots.swift'; s = open(p, encoding='utf-8').read()
-          a = "- 12 { swipeUp(velocity: .slow) }"
-          b = """- 12 {
-              print("DRAG before", label, field.frame, save.frame, keyboards.firstMatch.frame)
-              let start = coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 8, dy: save.frame.minY - 20))
-              start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)))
-              print("DRAG after", label, field.frame, save.frame, keyboards.firstMatch.frame)
-          }"""
-          assert s.count(a) == 1; s = s.replace(a, b)
-          for before, name in [('        app.type("40", into: "시간")\n', '1b-depth'), ('        app.type("60", into: "끝 압력")\n', '2b-pressure')]:
-              assert s.count(before) == 1; s = s.replace(before, f'        shot("\\(look)-{name}")\n' + before)
-          open(p, 'w', encoding='utf-8').write(s)
+          import os
+          def edit(p, *pairs):
+              s = open(p, encoding='utf-8').read()
+              for a, b in pairs:
+                  assert s.count(a) == 1, a
+                  s = s.replace(a, b)
+              open(p, 'w', encoding='utf-8').write(s)
+          if os.environ['TALL']:
+              edit('App/AddView.swift',
+                   ('    @Environment(\\.dismiss) private var dismiss\n', '    @Environment(\\.dismiss) private var dismiss\n    @State private var height = PresentationDetent.medium\n'),
+                   ('WriteView { dismiss() }\n', 'WriteView { dismiss() }.onAppear { height = .large }\n'),
+                   ('.presentationDetents([.medium, .large])', '.presentationDetents([.medium, .large], selection: $height)'))
+          here = '    /// 가짜 기록 20개로 켜서 모든 화면을 둘러봐요.\n'
+          edit('UITests/Screenshots.swift', (here, """    @MainActor func testDrag() {
+                  let app = launch([])
+                  for title in ["안전 안내 보기", "알겠어요, 계속하기", "시작하기"] { app.buttons[title].tap() }
+                  XCTAssertTrue(app.has("아직 기록이 없어요"))
+                  let names = ["장소", "최대 수심", "시간"]
+                  for state in ["number", "text"] {
+                      for way in ["swipe", "middle", "panel", "field", "margin"] {
+                          app.terminate()
+                          app.launch()
+                          app.buttons["기록 가져오기"].tap()
+                          app.card("직접 쓰기").tap()
+                          let place = app.textFields["장소"], depth = app.textFields["최대 수심"]
+                          let save = app.buttons["기록 저장하기"]
+                          XCTAssertTrue(save.waitForExistence(timeout: 60))
+                          if state == "number" && way == "swipe" { shot(look + "-open") }
+                          place.tap()
+                          place.typeText("a")
+                          if state == "number" {
+                              depth.tap()
+                              depth.typeText("16")
+                          }
+                          if way == "swipe" { shot(look + "-" + state) }
+                          for turn in 1...2 {
+                              let before = depth.frame.minY
+                              let top = save.frame.minY - 12
+                              var x = app.frame.midX
+                              var y = app.frame.midY
+                              if way == "panel" { y = names.map { app.staticTexts[$0].frame.midY }.filter { $0 < top - 10 }.max() ?? 0 }
+                              if way == "field" { y = names.map { app.textFields[$0].frame.midY }.filter { $0 < top - 14 }.max() ?? 0 }
+                              if way == "margin" { x = 8; y = top - 20 }
+                              if way == "swipe" {
+                                  app.swipeUp(velocity: .slow)
+                              } else {
+                                  let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
+                                  from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -150)), withVelocity: .slow, thenHoldForDuration: 0.2)
+                              }
+                              sleep(1)
+                              print("DRAG", look, state, way, turn, "start", Int(x), Int(y), "saveTop", Int(top), "moved", Int(before - depth.frame.minY), "sheet", app.scrollViews.firstMatch.frame, "keyboard", app.keyboards.firstMatch.frame)
+                          }
+                      }
+                  }
+              }
+
+          """.replace('\n        ', '\n') + here))
           PY
-          git diff --stat
-      # 가상 iPhone은 켜는 데 몇 분 걸려서 빌드와 동시에 켜요.
+          git diff
       - run: |
-          RUNTIME=$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable) | .identifier | select(contains("iOS-18"))] | last')
-          PHONE=$(xcrun simctl create small "iPhone SE (3rd generation)" "$RUNTIME")
+          RUNTIME=$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable) | .identifier | select(contains("iOS-${{ matrix.ios }}"))] | sort | last')
+          PHONE=$(xcrun simctl create "${{ matrix.look }}" "${{ matrix.phone }}" "$RUNTIME")
           echo "PHONE=$PHONE" >> "$GITHUB_ENV"
           xcrun simctl boot "$PHONE"
       - run: xcodebuild build-for-testing -quiet -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData
-      - run: |
-          xcrun simctl bootstatus "$PHONE"
-          case ${{ matrix.look }} in
-            dark) xcrun simctl ui "$PHONE" appearance dark ;;
-            smalllarge) xcrun simctl ui "$PHONE" content_size accessibility-extra-large ;;
-          esac
-      - run: xcodebuild test-without-building -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData -only-testing:UITests/Screenshots/${{ matrix.test }} -resultBundlePath out.xcresult
+      - run: xcrun simctl bootstatus "$PHONE"
+      - run: xcodebuild test-without-building -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData -only-testing:UITests/Screenshots/testDrag -resultBundlePath out.xcresult
         env:
           TEST_RUNNER_LOOK: ${{ matrix.look }}
-      # 아티팩트를 내려받을 수 없는 곳에서도 보려고 화면 사진을 로그에 글자로 남겨요.
       - if: ${{ !cancelled() }}
         run: |
           xcrun xcresulttool export attachments --path out.xcresult --output-path shots
@@ -65,6 +107,3 @@ jobs:
                   data = base64.b64encode(open(f"shots/{name}.jpg", "rb").read()).decode()
                   for i in range(0, len(data), 4000): print("IMG", name, data[i:i + 4000])
           PY
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: 'screens-${{ matrix.look }}', path: dive/shots/*.jpg }
