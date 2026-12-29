@@ -46,7 +46,7 @@ struct FreeView: View {
                     title: "장소별 최고",
                     dives: dives,
                     value: { $0.compactMap(value).max() },
-                    text: showsTime ? timeText : units.depthText,
+                    text: { showsTime ? timeText($0) : units.depthText($0) },
                     order: >
                 )
             }

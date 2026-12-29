@@ -14,6 +14,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: swift test
+      # 가짜 기록이 빠진 배포용 앱도 빌드되는지 봐요.
+      - run: xcodebuild build -quiet -project DiveLog.xcodeproj -scheme DiveLog -configuration Release -destination "generic/platform=iOS" -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO
   screens:
     runs-on: macos-26
     timeout-minutes: 25

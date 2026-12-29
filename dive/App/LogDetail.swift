@@ -7,9 +7,9 @@ struct LogDetail: View {
     @Bindable var dive: Dive
     @Query(sort: \Dive.start) private var all: [Dive]
     @Environment(\.units) private var units
-    @Environment(\.dynamicTypeSize) private var textSize
     @State private var samples: [Sample] = []
     @State private var writingAir = false
+    @State private var rewriting = false
 
     var body: some View {
         let same = all.filter { $0.mode == dive.mode }
@@ -27,7 +27,7 @@ struct LogDetail: View {
                 .accessibilityElement(children: .combine)
 
                 if !samples.isEmpty { DepthChart(samples: samples, units: units) }
-                facts
+                FigureGrid(figures: facts)
 
                 switch dive.mode {
                 case .scuba:
@@ -63,6 +63,13 @@ struct LogDetail: View {
         .scrollDismissesKeyboard(.interactively)
         .task(id: dive.id) { samples = dive.samples }
         .sheet(isPresented: $writingAir) { AirSheet(dive: dive) }
+        .toolbar {
+            // 워치가 잰 값은 고치지 않아요.
+            if dive.log == nil { Button("기록 고치기") { rewriting = true } }
+        }
+        .sheet(isPresented: $rewriting) {
+            WriteView(dive: dive) { rewriting = false }.presentationDragIndicator(.visible)
+        }
     }
 
     private func subtitle(order: Int?) -> String {
@@ -72,19 +79,17 @@ struct LogDetail: View {
         ].compactMap(\.self).joined(separator: "\n")
     }
 
-    private var facts: some View {
+    private var facts: [(String, String)] {
         let figures: [(String, String)?] = [
             ("시간", timeText(dive.duration)),
-            dive.averageDepth.map { ("평균 수심", units.depthText($0)) },
+            // 프리다이빙은 수면에서 쉰 시간이 섞여서 평균 수심이 뜻이 없어요.
+            dive.mode == .free
+                ? dive.longest.map { ("가장 오래 잠수", timeText($0)) }
+                : dive.averageDepth.map { ("평균 수심", units.depthText($0)) },
             dive.temperature.map { ("가장 찬 수온", units.temperatureText($0)) },
             samples.compactMap(\.h).average.map { ("평균 심박", "\(Int($0))회") },
         ]
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: textSize.isAccessibilitySize ? 1 : 2)
-        return LazyVGrid(columns: columns, spacing: 12) {
-            ForEach(figures.compactMap(\.self), id: \.0) { figure in
-                Panel { Figure(label: figure.0, value: figure.1) }
-            }
-        }
+        return figures.compactMap(\.self)
     }
 
     private func air(average: Double?) -> some View {

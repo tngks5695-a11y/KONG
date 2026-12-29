@@ -1,26 +1,32 @@
 import XCTest
 
-/// 가짜 기록 20개로 켜서 모든 화면을 열어 보고 사진을 남겨요.
+/// 모든 화면을 열어 보고 사진을 남겨요.
 final class Screenshots: XCTestCase {
     /// 사진 이름 앞에 붙는 말. 밝기와 글자 크기는 dive.yml이 시뮬레이터에 미리 맞춰 둬요.
     private let look = ProcessInfo.processInfo.environment["LOOK"] ?? "light"
 
-    /// 직접 쓰고, 공기 기록을 넣고, 지우기까지
+    /// 새로 설치한 앱에서 직접 쓰고, 고치고, 공기 기록을 넣고, 껐다 켜고, 지우기까지. 진짜 저장소를 써요.
     @MainActor func testWriteAndDelete() {
-        let app = launch()
+        let app = launch([])
         for title in ["안전 안내 보기", "알겠어요, 계속하기", "시작하기"] { app.buttons[title].tap() }
-        XCTAssertTrue(app.has("12깡"))
+        XCTAssertTrue(app.has("아직 기록이 없어요"))
+        shot("write-1-empty")
 
         app.buttons["기록 가져오기"].tap()
         app.card("직접 쓰기").tap()
         app.type("범섬", into: "장소")
-        app.type("18", into: "최대 수심")
+        app.type("81", into: "최대 수심")
         app.type("40", into: "시간")
-        shot("write-1")
+        shot("write-2-new")
         app.buttons["기록 저장하기"].tap()
-        XCTAssertTrue(app.has("13깡"))
+        XCTAssertTrue(app.has("1깡"))
 
         app.card("마지막 다이브").tap()
+        app.buttons["기록 고치기"].tap()
+        app.type(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + "18", into: "최대 수심")
+        app.buttons["기록 저장하기"].tap()
+        XCTAssertTrue(app.has("18.0m"))
+
         app.buttons["공기 기록 넣기"].tap()
         app.type("50", into: "시작 압력")
         app.type("200", into: "끝 압력")
@@ -30,22 +36,28 @@ final class Screenshots: XCTestCase {
         app.type("12", into: "평균 수심")
         // (500 - 200) × 11.1 ÷ 40 ÷ 2.2
         XCTAssertTrue(app.has("분당 37.8L"))
-        shot("write-2")
+        shot("write-3-air")
         app.buttons["공기 기록 저장하기"].tap()
         XCTAssertTrue(app.has("500bar → 200bar"))
+        shot("write-4-detail")
+
+        XCUIDevice.shared.press(.home)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.has("1깡"))
+        XCTAssertTrue(app.has("분당 37.8L"))
 
         app.tabBars.buttons["기록"].tap()
         app.card("18.0m").swipeLeft()
         app.buttons["지우기"].tap()
-        shot("delete")
+        shot("write-5-delete")
         app.buttons["기록 지우기"].tap()
-        app.tabBars.buttons["홈"].tap()
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.has("12깡"))
+        XCTAssertTrue(app.has("아직 기록이 없어요"))
     }
 
+    /// 가짜 기록 20개로 켜서 모든 화면을 둘러봐요.
     @MainActor func testEveryScreen() {
-        let app = launch()
+        let app = launch(["-sample"])
         shot("\(look)-01-activity")
         app.buttons["안전 안내 보기"].tap()
         shot("\(look)-02-safety")
@@ -78,7 +90,7 @@ final class Screenshots: XCTestCase {
         app.swipeDown()
         app.segmentedControls.buttons["프리다이빙"].tap()
         shot("\(look)-10-home-free")
-        app.card("가장 깊은 수심").tap()
+        app.card("내 최고 수심").tap()
         shot("\(look)-11-free")
         app.segmentedControls.buttons["시간"].tap()
         shot("\(look)-12-free-time")
@@ -120,10 +132,10 @@ final class Screenshots: XCTestCase {
         XCTAssertTrue(app.has("81ft"))
     }
 
-    @MainActor private func launch() -> XCUIApplication {
+    @MainActor private func launch(_ arguments: [String]) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-sample", "-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR"]
+        app.launchArguments = arguments + ["-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR"]
         app.launch()
         return app
     }

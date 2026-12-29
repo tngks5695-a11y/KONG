@@ -17,6 +17,7 @@ struct HomeView: View {
                         total(dives)
                         MonthChart(dives: dives)
                         highlight(dives)
+                        FigureGrid(figures: basics(dives))
                         places(dives)
                         PanelLink {
                             LogDetail(dive: last)
@@ -58,6 +59,12 @@ struct HomeView: View {
         .padding(.top, 8)
     }
 
+    private func basics(_ dives: [Dive]) -> [(String, String)] {
+        let time = ("물에서 보낸 시간", timeText(dives.reduce(0) { $0 + $1.duration }))
+        if mode == .free, let longest = dives.compactMap(\.longest).max() { return [time, ("가장 오래 잠수", timeText(longest))] }
+        return [time, ("가장 깊은 수심", units.depthText(dives.map(\.maxDepth).max() ?? 0))]
+    }
+
     /// 활동마다 가장 궁금한 숫자 하나
     @ViewBuilder private func highlight(_ dives: [Dive]) -> some View {
         switch mode {
@@ -81,21 +88,17 @@ struct HomeView: View {
                 }
             }
         case .free:
-            PanelLink {
-                FreeView(dives: dives)
-            } content: {
-                Figure(
-                    label: "가장 깊은 수심",
-                    value: units.depthText(dives.map(\.maxDepth).max() ?? 0),
-                    note: dives.compactMap(\.longest).max().map { "가장 오래 잠수한 시간은 \(timeText($0))" }
-                )
-                Spacer(minLength: 8)
-                Sparkline(values: dives.map(\.maxDepth).suffix(10))
+            if let best = dives.max(by: { $0.maxDepth < $1.maxDepth }) {
+                PanelLink {
+                    FreeView(dives: dives)
+                } content: {
+                    Figure(label: "내 최고 수심", value: units.depthText(best.maxDepth), note: "\(best.dayText) · \(best.placeName)")
+                    Spacer(minLength: 8)
+                    Sparkline(values: dives.map(\.maxDepth).suffix(10))
+                }
             }
         case .snorkel:
-            Panel {
-                Figure(label: "물에서 보낸 시간", value: timeText(dives.reduce(0) { $0 + $1.duration }))
-            }
+            EmptyView()
         }
     }
 

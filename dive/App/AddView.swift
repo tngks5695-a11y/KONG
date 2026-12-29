@@ -38,22 +38,26 @@ struct AddView: View {
     }
 }
 
-/// 다이브 하나를 직접 쓰는 화면
-private struct WriteView: View {
+/// 다이브 하나를 직접 쓰거나, 직접 쓴 다이브를 고치는 화면
+struct WriteView: View {
+    var dive: Dive?
     let done: () -> Void
     @Environment(\.modelContext) private var context
     @Environment(\.units) private var units
-    @AppStorage("mode") private var mode = Mode.scuba
+    @AppStorage("mode") private var usualMode = Mode.scuba
+    @State private var mode = Mode.scuba
     @State private var start = Date.now
     @State private var place = ""
+    @State private var maxDepth: Double?
     @State private var minutes: Double?
     @State private var longest: Double?
-    @State private var maxDepth: Double?
+    @State private var temperature: Double?
+    @State private var failed = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("다이브를 적어 주세요").titleFont()
+                Text(dive == nil ? "다이브를 적어 주세요" : "기록을 고쳐 주세요").titleFont()
                 Picker("활동", selection: $mode) {
                     ForEach(Mode.allCases) { Text($0.name).tag($0) }
                 }
@@ -64,26 +68,58 @@ private struct WriteView: View {
                     TextField("예: 문섬", text: $place).font(.title2.bold()).foregroundStyle(Color.title).accessibilityLabel("장소")
                 }
                 NumberField(label: "최대 수심", unit: units.depthUnit, value: $maxDepth)
+                if let problem { Text(problem).bold().foregroundStyle(Color.warn) }
                 NumberField(label: "시간", unit: "분", value: $minutes)
                 if mode == .free {
                     NumberField(label: "가장 오래 잠수한 시간", unit: "초", value: $longest)
                 }
+                NumberField(label: "수온 (몰라도 괜찮아요)", unit: units.temperatureUnit, value: $temperature)
             }
             .padding(20)
         }
         .background(Color.ground)
         .scrollDismissesKeyboard(.interactively)
-        .bottomButton("기록 저장하기", disabled: (maxDepth ?? 0) <= 0 || (minutes ?? 0) <= 0) {
-            let dive = Dive(
-                mode: mode,
-                start: start,
-                duration: (minutes ?? 0) * 60,
-                maxDepth: (maxDepth ?? 0) / units.depth(1),
-                place: place.trimmingCharacters(in: .whitespaces)
-            )
-            if mode == .free { dive.longest = longest }
-            context.insert(dive)
+        .bottomButton("기록 저장하기", disabled: (maxDepth ?? 0) <= 0 || (minutes ?? 0) <= 0 || problem != nil, action: save)
+        .alert("저장하지 못했어요", isPresented: $failed) {
+            Button("돌아가기") {}
+        } message: {
+            Text("iPhone 저장 공간이 남았는지 보고 다시 눌러 주세요.")
+        }
+        .onAppear {
+            mode = dive?.mode ?? usualMode
+            guard let dive else { return }
+            start = dive.start
+            place = dive.place
+            maxDepth = (units.depth(dive.maxDepth) * 10).rounded() / 10
+            minutes = dive.duration / 60
+            longest = dive.longest
+            temperature = dive.temperature.map { (units.temperature($0) * 10).rounded() / 10 }
+        }
+    }
+
+    /// 공기 기록에 이미 넣은 평균 수심보다 얕게 고치면 호흡량이 틀어져요.
+    private var problem: String? {
+        guard let average = dive?.averageDepth, let maxDepth, maxDepth / units.depth(1) < average else { return nil }
+        return "평균 수심 \(units.depthText(average))보다 깊어야 해요."
+    }
+
+    private func save() {
+        let saved = dive ?? Dive(mode: mode, start: start, duration: 0, maxDepth: 0, place: "")
+        saved.mode = mode
+        saved.start = start
+        saved.duration = (minutes ?? 0) * 60
+        saved.maxDepth = (maxDepth ?? 0) / units.depth(1)
+        saved.place = place.trimmingCharacters(in: .whitespaces)
+        saved.longest = mode == .free ? longest : nil
+        saved.temperature = temperature.map(units.celsius)
+        if dive == nil { context.insert(saved) }
+        do {
+            try context.save()
+            if dive == nil { usualMode = mode }
             done()
+        } catch {
+            if dive == nil { context.delete(saved) }
+            failed = true
         }
     }
 }

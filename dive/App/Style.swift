@@ -122,6 +122,21 @@ struct Figure: View {
     }
 }
 
+/// 작은 설명과 숫자를 두 칸씩 놓아요. 글자가 아주 크면 한 칸씩이에요.
+struct FigureGrid: View {
+    let figures: [(String, String)]
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: textSize.isAccessibilitySize ? 1 : 2)
+        LazyVGrid(columns: columns, spacing: 12) {
+            ForEach(figures, id: \.0) { figure in
+                Panel { Figure(label: figure.0, value: figure.1) }
+            }
+        }
+    }
+}
+
 /// 누르면 다음 화면으로 가는 회색 면
 struct PanelLink<Destination: View, Content: View>: View {
     @ViewBuilder var destination: Destination
@@ -149,6 +164,7 @@ struct Units {
 
     func depth(_ m: Double) -> Double { imperial ? m * 3.28084 : m }
     func temperature(_ c: Double) -> Double { imperial ? c * 1.8 + 32 : c }
+    func celsius(_ shown: Double) -> Double { imperial ? (shown - 32) / 1.8 : shown }
     func pressure(_ bar: Double) -> Double { imperial ? bar * 14.5038 : bar }
     func air(_ liters: Double) -> Double { imperial ? liters * 0.0353147 : liters }
 
