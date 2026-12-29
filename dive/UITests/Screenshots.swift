@@ -10,14 +10,14 @@ final class Screenshots: XCTestCase {
         let app = launch([])
         for title in ["안전 안내 보기", "알겠어요, 계속하기", "시작하기"] { app.buttons[title].tap() }
         XCTAssertTrue(app.has("아직 기록이 없어요"))
-        shot("write-1-empty")
+        shot("\(look)-1-empty")
 
         app.buttons["기록 가져오기"].tap()
         app.card("직접 쓰기").tap()
         app.type("범섬", into: "장소")
         app.type("16", into: "최대 수심")
         app.type("40", into: "시간")
-        shot("write-2-new")
+        shot("\(look)-2-new")
         app.buttons["기록 저장하기"].tap()
         XCTAssertTrue(app.has("1깡"))
 
@@ -36,17 +36,17 @@ final class Screenshots: XCTestCase {
         app.type("12", into: "평균 수심")
         // (200 - 60) × 11.1 ÷ 40 ÷ 2.2
         XCTAssertTrue(app.has("분당 17.7L"))
-        shot("write-3-air")
+        shot("\(look)-3-air")
         app.buttons["공기 기록 저장하기"].tap()
         XCTAssertTrue(app.has("200bar → 60bar"))
-        shot("write-4-detail")
+        shot("\(look)-4-detail")
 
         app.type("2", into: "장소 이름")
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
         app.terminate()
         app.launch()
-        shot("write-5-again")
+        shot("\(look)-5-again")
         XCTAssertTrue(app.has("1깡"))
         XCTAssertTrue(app.has("분당 17.7L"))
         XCTAssertTrue(app.has("범섬2"))
@@ -54,7 +54,7 @@ final class Screenshots: XCTestCase {
         app.tabBars.buttons["기록"].tap()
         app.card("18.0m").swipeLeft()
         app.buttons["지우기"].tap()
-        shot("write-6-delete")
+        shot("\(look)-6-delete")
         app.buttons["기록 지우기"].tap()
         XCTAssertTrue(app.has("아직 기록이 없어요"))
     }
