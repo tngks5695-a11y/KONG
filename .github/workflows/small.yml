@@ -1,0 +1,144 @@
+# 임시: 가상 iPhone을 켜자마자 시험할 때와 4분 기다렸다가 시험할 때, 멈춤과 실패가 얼마나 다른지 재고 지워요.
+name: small
+on:
+  push:
+    paths: ['.github/workflows/small.yml']
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: dive
+jobs:
+  screens:
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { look: nowa, wait: 0, turns: 1 2 3 }
+          - { look: nowb, wait: 0, turns: 1 2 3 }
+          - { look: waita, wait: 240, turns: 1 2 }
+          - { look: waitb, wait: 240, turns: 1 2 }
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          cat >> App/DiveLogApp.swift <<'SWIFT'
+
+          /// 임시: 주 스레드가 1초 넘게 멈추면 적어 두고, 그동안 이 앱이 CPU를 얼마나 썼는지도 남겨요.
+          nonisolated enum Watch {
+              static func note(_ text: String) {
+                  let line = "WATCH \(Date.now.formatted(.iso8601.time(includingFractionalSeconds: true))) \(text)\n"
+                  guard let file = FileHandle(forWritingAtPath: "/tmp/watch.txt") else { return }
+                  file.seekToEndOfFile()
+                  file.write(Data(line.utf8))
+                  file.closeFile()
+              }
+
+              static func now() -> Double { ProcessInfo.processInfo.systemUptime }
+
+              static func cpu() -> Double {
+                  var time = timespec()
+                  clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &time)
+                  return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9
+              }
+
+              static func start() {
+                  note("start")
+                  Thread.detachNewThread {
+                      while true {
+                          let before = now()
+                          Thread.sleep(forTimeInterval: 0.2)
+                          if now() - before > 1 { note(String(format: "thread %.1f", now() - before)) }
+                      }
+                  }
+                  Thread.detachNewThread {
+                      while true {
+                          let before = now(), used = cpu()
+                          let done = DispatchSemaphore(value: 0)
+                          DispatchQueue.main.async { done.signal() }
+                          if done.wait(timeout: .now() + 2) == .timedOut {
+                              FileManager.default.createFile(atPath: "/tmp/stall", contents: nil)
+                              done.wait()
+                          }
+                          if now() - before > 1 { note(String(format: "main %.1f cpu %.1f", now() - before, cpu() - used)) }
+                          Thread.sleep(forTimeInterval: 0.2)
+                      }
+                  }
+              }
+          }
+          SWIFT
+          python3 - <<'PY'
+          def edit(p, *pairs):
+              s = open(p, encoding='utf-8').read()
+              for a, b in pairs:
+                  assert s.count(a) == 1, a
+                  s = s.replace(a, b)
+              open(p, 'w', encoding='utf-8').write(s)
+          edit('App/DiveLogApp.swift', ('    init() {\n', '    init() {\n        Watch.start()\n'))
+          edit('UITests/Screenshots.swift',
+               ('.firstMatch.waitForExistence(timeout: 60)\n    }\n', r""".firstMatch.waitForExistence(timeout: 60) || missing()
+              }
+
+              func missing() -> Bool {
+                  print("STATE " + debugDescription.replacingOccurrences(of: "\n", with: "\nSTATE "))
+                  return false
+              }
+          """),
+               ('waitForExistence(timeout: 10) { field.tap() }', 'waitForExistence(timeout: 10) { print("RETAP", label); field.tap() }'))
+          PY
+          git diff
+      - run: |
+          RUNTIME=$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable) | .identifier | select(contains("iOS-26"))] | sort | last')
+          echo "RUNTIME=$RUNTIME" >> "$GITHUB_ENV"
+          PHONE=$(xcrun simctl create build "iPhone 17 Pro" "$RUNTIME")
+          xcodebuild build-for-testing -quiet -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData
+          xcrun simctl delete "$PHONE"
+      - run: |
+          touch /tmp/watch.txt; chmod 666 /tmp/watch.txt
+          (while :; do
+            echo "CPU $(date -u +%T) all=$(ps -Ao pcpu= | awk '{ s += $1 } END { printf "%d", s }') $(sysctl -n vm.loadavg) swap=$(sysctl -n vm.swapusage | awk '{ print $6 }') disk=$(iostat -d -w 2 -c 2 | tail -1 | tr -s ' ') $(ps -Aceo pcpu,comm -r | sed -n '2,7p' | tr -s ' \n' ' ')"
+            sleep 3
+          done) > /tmp/cpu.txt 2>&1 &
+          (n=0; while :; do
+            if [ -f /tmp/stall ]; then rm -f /tmp/stall; n=$((n + 1)); { date -u +%T; sudo sample DiveLog 1 -mayDie; } > /tmp/sample-$n.txt 2>&1; fi
+            sleep 0.3
+          done) > /dev/null 2>&1 &
+          for k in ${{ matrix.turns }}; do
+            PHONE=$(xcrun simctl create "${{ matrix.look }}$k" "iPhone 17 Pro" "$RUNTIME")
+            echo "MARK $(date -u +%T) boot $k"
+            xcrun simctl boot "$PHONE"; xcrun simctl bootstatus "$PHONE" > /dev/null
+            echo "MARK $(date -u +%T) booted $k"
+            sleep ${{ matrix.wait }}
+            echo "MARK $(date -u +%T) test $k"
+            TEST_RUNNER_LOOK=${{ matrix.look }}$k xcodebuild test-without-building -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData -only-testing:UITests/Screenshots/testWriteAndDelete -resultBundlePath out$k.xcresult || true
+            echo "MARK $(date -u +%T) end $k"
+            xcrun simctl shutdown "$PHONE"; xcrun simctl delete "$PHONE"
+          done
+          cat /tmp/watch.txt /tmp/cpu.txt
+          for f in /tmp/sample-*.txt; do [ -f "$f" ] && sed -n '1p;/^Call graph/,/^Total number/p' "$f" | head -70 | sed "s|^|STACK $(basename "$f" .txt) |"; done
+      - if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PY'
+          import base64, glob, json, os, subprocess
+          def out(kind, name, path):
+              data = base64.b64encode(open(path, "rb").read()).decode()
+              for i in range(0, len(data), 4000): print(kind, name, data[i:i + 4000])
+          for result in sorted(glob.glob("out*.xcresult")):
+              k = result[3:-9]
+              subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", result, "--output-path", f"shots{k}"], capture_output=True)
+              for test in json.load(open(f"shots{k}/manifest.json")):
+                  for a in test["attachments"]:
+                      path = f"shots{k}/{a['exportedFileName']}"
+                      name = a["suggestedHumanReadableName"].rsplit("_", 2)[0]
+                      if path.endswith(".png"):
+                          subprocess.run(["sips", "-Z", "874", "-s", "format", "jpeg", "-s", "formatOptions", "70", path, "--out", path + ".jpg"], check=True, capture_output=True)
+                          out("IMG", name, path + ".jpg")
+                      elif path.endswith(".mp4"):
+                          size = os.path.getsize(path)
+                          print("RECORDING", k, size)
+                          if size > 20_000_000:
+                              subprocess.run(["avconvert", "-p", "PresetMediumQuality", "-s", path, "-o", path + ".mov"], check=True, capture_output=True)
+                              path += ".mov"
+                          out("MP4", k, path)
+          PY
