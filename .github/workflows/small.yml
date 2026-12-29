@@ -1,4 +1,4 @@
-# 임시: 열어 둔 기록의 날짜를 앞으로 고쳐도 그 기록에 머무는지, 기록이 적을 때 화면이 어떤지 봐요.
+# 임시: 사진을 넣고 껐다 켜도 남는지, 값이 모두 같을 때 그래프가 똑바로 그려지는지 봐요.
 name: small
 on:
   push:
@@ -16,10 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { look: move26, tests: testMoveFromHome testMoveFromList }
-          - { look: few26, tests: testFew }
-          - { look: move18, tests: testMoveFromHome testMoveFromList, ios: 18, phone: iPhone SE (3rd generation) }
-          - { look: few18, tests: testFew, ios: 18, phone: iPhone SE (3rd generation) }
+          - { look: photo26, tests: testPhoto testSame }
+          - { look: photo18, tests: testPhoto testSame, ios: 18, phone: iPhone SE (3rd generation) }
     steps:
       - uses: actions/checkout@v6
       - run: |
@@ -50,103 +48,54 @@ jobs:
                   XCTAssertTrue(alive, name)
               }
 
-              /// 오늘 쓴 기록이 둘이에요. 나중에 쓴 문섬이 마지막 다이브예요.
-              @MainActor private func writeTwo() -> XCUIApplication {
+              /// 시뮬레이터에 들어 있는 사진 하나를 넣고, 껐다 켜도 남는지 봐요.
+              @MainActor func testPhoto() {
                   let app = writeOne()
-                  app.buttons["기록 가져오기"].tap()
-                  app.card("직접 쓰기").tap()
-                  app.type("문섬", into: "장소")
-                  app.type("25", into: "최대 수심")
-                  app.type("30", into: "시간")
-                  app.buttons["기록 저장하기"].tap()
-                  XCTAssertTrue(app.has("2깡"))
-                  return app
-              }
-
-              /// 앱을 고쳐 둬서, 고치면 날짜가 60일 앞으로 가요.
-              @MainActor private func moveMonth(_ app: XCUIApplication, _ name: String) {
-                  XCTAssertTrue(app.has("25.0m"))
-                  peek(app, "\\(name)-1-before")
-                  app.buttons["기록 고치기"].tap()
-                  app.buttons["기록 저장하기"].tap()
-                  sleep(6)
-                  peek(app, "\\(name)-2-after")
-                  XCTAssertTrue(app.has("25.0m"))
-                  XCTAssertTrue(app.has("1번째 깡"))
-                  app.back()
-                  sleep(2)
-                  peek(app, "\\(name)-3-back")
-              }
-
-              @MainActor func testMoveFromHome() {
-                  let app = writeTwo()
                   app.card("마지막 다이브").tap()
-                  moveMonth(app, "home")
-                  XCTAssertTrue(app.card("마지막 다이브").label.contains("범섬"))
+                  XCTAssertTrue(app.has("공기 기록 넣기"))
+                  app.swipeUp()
+                  app.buttons["사진 넣기"].tap()
+                  sleep(15)
+                  peek(app, "photo-1-picker")
+                  let big = app.images.allElementsBoundByIndex.filter { $0.frame.width > 80 && $0.frame.minY > 120 }
+                  print("PICK", app.images.count, big.map { "\\($0.label) \\($0.frame)" }.prefix(8))
+                  if big.isEmpty { for line in app.debugDescription.split(separator: "\\n").prefix(250) { print("TREE", line) } }
+                  XCTAssertFalse(big.isEmpty)
+                  big[0].tap()
+                  XCTAssertTrue(app.images["다이브 사진"].waitForExistence(timeout: 60))
+                  peek(app, "photo-2-added")
+                  XCUIDevice.shared.press(.home)
+                  sleep(8)
+                  app.terminate()
+                  app.launch()
+                  app.card("마지막 다이브").tap()
+                  app.swipeUp()
+                  XCTAssertTrue(app.images["다이브 사진"].waitForExistence(timeout: 60))
+                  peek(app, "photo-3-again")
               }
 
-              @MainActor func testMoveFromList() {
-                  let app = writeTwo()
-                  app.tabBars.buttons["기록"].tap()
-                  app.card("25.0m").tap()
-                  moveMonth(app, "list")
-              }
-
-              /// 기록이 활동마다 1개, 3개일 때
-              @MainActor func testFew() {
-                  for (few, dry) in [(1, false), (3, false), (3, true)] {
-                      let app = launch(["-sample", "-few=\\(few)"] + (dry ? ["-dry"] : []))
-                      let name = "few\\(few)\\(dry ? "dry" : "")"
-                      for title in ["안전 안내 보기", "알겠어요, 계속하기", "시작하기"] { app.buttons[title].tap() }
-                      XCTAssertTrue(app.has("\\(few)깡"))
-                      peek(app, "\\(name)-1-home")
-                      app.card("최근 호흡량").tap()
-                      peek(app, "\\(name)-2-order")
-                      app.segmentedControls.buttons["수온"].tap()
-                      peek(app, "\\(name)-3-temperature")
-                      app.segmentedControls.buttons["수심"].tap()
-                      peek(app, "\\(name)-4-depth")
-                      app.back()
-                      if dry { continue }
-                      app.segmentedControls.buttons["프리다이빙"].tap()
-                      app.card("내 최고 수심").tap()
-                      peek(app, "\\(name)-5-free")
-                      app.segmentedControls.buttons["시간"].tap()
-                      peek(app, "\\(name)-6-time")
-                      app.back()
-                      app.segmentedControls.buttons["스노클링"].tap()
-                      app.card("마지막 다이브").tap()
-                      XCTAssertTrue(app.has("최대 수심"))
-                      peek(app, "\\(name)-7-short")
-                  }
+              /// 프리다이빙 다섯 번의 수심과 시간이 모두 같을 때
+              @MainActor func testSame() {
+                  let app = launch(["-sample", "-same"])
+                  for title in ["안전 안내 보기", "알겠어요, 계속하기", "시작하기"] { app.buttons[title].tap() }
+                  XCTAssertTrue(app.has("12깡"))
+                  app.segmentedControls.buttons["프리다이빙"].tap()
+                  app.card("내 최고 수심").tap()
+                  peek(app, "same-1-depth")
+                  app.segmentedControls.buttons["시간"].tap()
+                  peek(app, "same-2-time")
               }
 
           '''.replace("\n          ", "\n").rstrip(" ") + mark)
           open(p, "w", encoding="utf-8").write(s)
-          p = "App/AddView.swift"
-          s = open(p, encoding="utf-8").read()
-          assert s.count("saved.start = start\n") == 1
-          open(p, "w", encoding="utf-8").write(s.replace("saved.start = start\n", "saved.start = dive == nil ? start : start.addingTimeInterval(-60 * 86400)\n"))
           p = "App/DiveLogApp.swift"
           s = open(p, encoding="utf-8").read()
           mark = "            SampleData.insert(into: container.mainContext)\n"
           assert s.count(mark) == 1
-          s = s.replace(mark, mark + '''            let arguments = ProcessInfo.processInfo.arguments
-                      if let few = arguments.first(where: { $0.hasPrefix("-few=") }).flatMap({ Int($0.dropFirst(5)) }) {
-                          let context = container.mainContext
-                          let all = try! context.fetch(FetchDescriptor<Dive>(sortBy: [SortDescriptor(\\.start, order: .reverse)]))
-                          for mode in Mode.allCases {
-                              let dives = all.filter { $0.mode == mode }
-                              for dive in dives.dropFirst(few) { context.delete(dive) }
-                              for (index, dive) in dives.prefix(few).enumerated() {
-                                  if arguments.contains("-dry") { dive.temperature = nil }
-                                  if mode == .free { dive.maxDepth = [11.3, 10.8, 10.2][index % 3] }
-                                  if mode == .snorkel, index == 0 {
-                                      dive.log = try? JSONEncoder().encode([Sample(t: 0, d: 0), Sample(t: 20, d: 1.8), Sample(t: 60, d: 1.6), Sample(t: 90, d: 0)])
-                                      dive.maxDepth = 1.8
-                                      dive.duration = 90
-                                  }
-                              }
+          s = s.replace(mark, mark + '''            if ProcessInfo.processInfo.arguments.contains("-same") {
+                          for dive in try! container.mainContext.fetch(FetchDescriptor<Dive>()) where dive.mode == .free {
+                              dive.maxDepth = 15
+                              dive.longest = 90
                           }
                       }
           '''.replace("\n          ", "\n"))
