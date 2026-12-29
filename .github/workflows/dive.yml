@@ -44,20 +44,9 @@ jobs:
             dark) xcrun simctl ui "$PHONE" appearance dark ;;
             large) xcrun simctl ui "$PHONE" content_size accessibility-extra-large ;;
           esac
-      # 임시: 화면이 느려질 때 누가 CPU를 쓰는지 재요. 원인을 찾으면 지워요.
-      - run: |
-          (while sleep 3; do
-            echo "CPU $(date -u +%T) $(top -l 2 -s 1 -n 6 -o cpu -stats cpu,command | tail -6 | awk '{printf "%s ", $0} END {print ""}' | tr -s ' ')"
-            p=$(pgrep -x DiveLog | tail -1)
-            if [ -n "$p" ] && [ "$(ps -o %cpu= -p "$p" | tr -d ' ' | cut -d. -f1)" -ge 60 ]; then
-              sudo sample "$p" 1 -mayDie 2>/dev/null | sed -n '/Call graph/,/Total number in stack/p' | head -60 | sed 's/^/STACK /'
-            fi
-          done) > cpu.txt 2>&1 &
-          xcodebuild test-without-building -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData -only-testing:UITests/Screenshots/${{ matrix.test }} -resultBundlePath out.xcresult
+      - run: xcodebuild test-without-building -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData -only-testing:UITests/Screenshots/${{ matrix.test }} -resultBundlePath out.xcresult
         env:
           TEST_RUNNER_LOOK: ${{ matrix.look }}
-      - if: ${{ !cancelled() }}
-        run: cat cpu.txt
       # 아티팩트를 내려받을 수 없는 곳에서도 보려고 화면 사진을 로그에 글자로 남겨요.
       - if: ${{ !cancelled() }}
         run: |
