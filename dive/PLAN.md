@@ -3,6 +3,7 @@
 2026-12-29 기준이에요. 코드는 아직 없어요.
 
 - **확인**: Apple 공식 문서 원문을 읽었어요.
+- **검색으로만 확인**: 원문을 못 열고 검색 결과 요약만 봤어요. GitHub 무료 러너, DAN 권고, 다른 앱 소개(FreeDive Ultra, Dive Free), 이름 검색이에요.
 - **미확인**: 문서에 없거나, 실제 워치로만 알 수 있어요.
 - **제안값**: 요청에 없어서 제가 정한 값이에요. 바꿔도 돼요.
 
@@ -178,6 +179,7 @@ dive/
 | 6m 권한만으로 "잠수 시 자동 실행" 목록에 뜨는지 | 문서는 뜬다고 하고, 개발자 글 3건은 안 뜬다고 해요 ([예][autolaunch]) | 3단계 실기 |
 | 손목을 내려도 경고 진동이 울리는지 | 진동 문서는 앱이 활성 상태가 아니면 안 울린다고 하고, 세션 문서는 화면이 꺼져도 울린다고 해요 | 3단계 실기. **안전에 꼭 필요해요** |
 | 물속에서 실수로 물 잠금을 풀면 세션을 바로 다시 열 수 있는지 | 풀면 세션이 끝난다는 것만 확인 | 3단계 실기 |
+| Series 10 이상에서도 이 센서를 앱이 쓸 수 있는지 | 개발 문서는 Ultra에서만 된다고 하고([문서][avail]), Apple 지원 페이지는 Series 10부터 6m까지 된다고 해요(검색으로만 확인) | 모델명 대신 센서 지원 여부로 판단하니 코드는 그대로예요. 출시 전에 Series 10 이상 실기로 확인해요 |
 | 한계를 넘으면 수심 값이 비는지, 한계 접근 알림이 몇 m에서 오는지 | 문서에 없음 | 상관없게 만들어요. 숫자를 직접 지우고, 90% 기준을 같이 써요 |
 | 수압 값이 절대압인지, 수심 계산에 쓰는 물 밀도 | 문서에 없음 | NDL 전 (6단계) |
 | NDL 비교에 쓸 공개 기준표 | 계수가 실린 자료(Baker, Understanding M-values)는 있어요. 비교할 한계 시간 표는 아직 못 정했어요 | 6단계 |
@@ -228,6 +230,7 @@ Bundle ID는 첫 빌드를 올린 뒤에 바꿀 수 없어요. 이름과 상관�
 [review]: https://developer.apple.com/app-store/review/guidelines/
 [dan]: https://dan.org/health-medicine/health-resource/health-safety-guidelines/guidelines-for-flying-after-diving/
 [sub]: https://developer.apple.com/documentation/coremotion/accessing-submersion-data
+[avail]: https://developer.apple.com/documentation/coremotion/cmwatersubmersionmanager/watersubmersionavailable
 [maxd]: https://developer.apple.com/documentation/coremotion/cmwatersubmersionmanager/maximumdepth
 [handle]: https://developer.apple.com/documentation/watchkit/wkapplicationdelegate/handle(_:)-7kiwx
 [action]: https://developer.apple.com/documentation/appintents/actionbuttonarticle
