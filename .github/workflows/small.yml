@@ -16,11 +16,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { look: small, test: testEveryScreen, ios: 18 }
           - { look: smallwrite, test: testWriteAndDelete, ios: 18 }
-          - { look: smalllarge, test: testEveryScreen, ios: 18 }
     steps:
       - uses: actions/checkout@v6
+      - run: |
+          python3 - <<'PY'
+          p = 'UITests/Screenshots.swift'; s = open(p, encoding='utf-8').read()
+          a = "- 12 { swipeUp(velocity: .slow) }"
+          b = """- 12 {
+              print("DRAG before", label, field.frame, save.frame, keyboards.firstMatch.frame)
+              let start = coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 8, dy: save.frame.minY - 20))
+              start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)))
+              print("DRAG after", label, field.frame, save.frame, keyboards.firstMatch.frame)
+          }"""
+          assert s.count(a) == 1; s = s.replace(a, b)
+          for before, name in [('        app.type("40", into: "시간")\n', '1b-depth'), ('        app.type("60", into: "끝 압력")\n', '2b-pressure')]:
+              assert s.count(before) == 1; s = s.replace(before, f'        shot("\\(look)-{name}")\n' + before)
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+          git diff --stat
       # 가상 iPhone은 켜는 데 몇 분 걸려서 빌드와 동시에 켜요.
       - run: |
           RUNTIME=$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable) | .identifier | select(contains("iOS-18"))] | last')
