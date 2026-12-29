@@ -1,4 +1,4 @@
-# 임시: 스노클링 기록을 열 때 앱이 멈추는지, 멈추면 어디서 멈추는지 봐요.
+# 임시: 기록 화면을 열 때 멈추면 앱이 어디에 있는지, 사진을 넣고 껐다 켜도 남는지 봐요.
 name: small
 on:
   push:
@@ -16,8 +16,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { look: hang26a, tests: testShort testPlain testNoMap testNoChart }
-          - { look: hang26b, tests: testPlain testNoChart testNoMap testShort }
+          - { look: few26a, tests: testFew1 testFew1 testFew1 }
+          - { look: few26b, tests: testFew1 testFew1 testFew1 }
+          - { look: few26c, tests: testFew1 testFew1 testFew1 }
+          - { look: photo26, tests: testPhoto }
+          - { look: photo18, tests: testPhoto, ios: 18, phone: iPhone SE (3rd generation) }
     steps:
       - uses: actions/checkout@v6
       - run: |
@@ -48,25 +51,55 @@ jobs:
                   XCTAssertTrue(alive, name)
               }
 
-              @MainActor private func openSnorkel(_ arguments: [String], _ name: String) {
-                  let app = launch(["-sample"] + arguments)
-                  for title in ["안전 안내 보기", "알겠어요, 계속하기", "시작하기"] { app.buttons[title].tap() }
-                  XCTAssertTrue(app.has("12깡"))
-                  app.segmentedControls.buttons["스노클링"].tap()
+              /// 시뮬레이터에 들어 있는 사진 하나를 넣고, 껐다 켜도 남는지 봐요.
+              @MainActor func testPhoto() {
+                  let app = writeOne()
                   app.card("마지막 다이브").tap()
-                  print("LOOK", name, "opened")
-                  XCTAssertTrue(app.has("최대 수심"))
-                  peek(app, "\\(name)-1")
+                  XCTAssertTrue(app.has("공기 기록 넣기"))
                   app.swipeUp()
-                  peek(app, "\\(name)-2")
-                  app.back()
-                  XCTAssertTrue(app.has("이번 달"))
+                  app.buttons["사진 넣기"].tap()
+                  let picture = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
+                  XCTAssertTrue(picture.waitForExistence(timeout: 60))
+                  sleep(3)
+                  shot("\\(look)-photo-1-picker")
+                  picture.tap()
+                  XCTAssertTrue(app.images["다이브 사진"].waitForExistence(timeout: 60))
+                  peek(app, "photo-2-added")
+                  XCUIDevice.shared.press(.home)
+                  sleep(8)
+                  app.terminate()
+                  app.launch()
+                  app.card("마지막 다이브").tap()
+                  app.swipeUp()
+                  XCTAssertTrue(app.images["다이브 사진"].waitForExistence(timeout: 60))
+                  peek(app, "photo-3-again")
               }
 
-              @MainActor func testShort() { openSnorkel(["-short"], "short") }
-              @MainActor func testPlain() { openSnorkel([], "plain") }
-              @MainActor func testNoMap() { openSnorkel(["-short", "-nomap"], "nomap") }
-              @MainActor func testNoChart() { openSnorkel(["-short", "-nochart"], "nochart") }
+              /// 처음 멈췄던 순서 그대로
+              @MainActor func testFew1() {
+                  let app = launch(["-sample", "-few"])
+                  for title in ["안전 안내 보기", "알겠어요, 계속하기", "시작하기"] { app.buttons[title].tap() }
+                  XCTAssertTrue(app.has("1깡"))
+                  peek(app, "1-home")
+                  app.card("최근 호흡량").tap()
+                  peek(app, "2-order")
+                  app.segmentedControls.buttons["수온"].tap()
+                  peek(app, "3-temperature")
+                  app.segmentedControls.buttons["수심"].tap()
+                  peek(app, "4-depth")
+                  app.back()
+                  app.segmentedControls.buttons["프리다이빙"].tap()
+                  app.card("내 최고 수심").tap()
+                  peek(app, "5-free")
+                  app.segmentedControls.buttons["시간"].tap()
+                  peek(app, "6-time")
+                  app.back()
+                  app.segmentedControls.buttons["스노클링"].tap()
+                  app.card("마지막 다이브").tap()
+                  print("LOOK opened")
+                  XCTAssertTrue(app.has("최대 수심"))
+                  peek(app, "7-short")
+              }
 
           '''.replace("\n          ", "\n").rstrip(" ") + mark)
           open(p, "w", encoding="utf-8").write(s)
@@ -74,17 +107,111 @@ jobs:
           s = open(p, encoding="utf-8").read()
           mark = "            SampleData.insert(into: container.mainContext)\n"
           assert s.count(mark) == 1
-          s = s.replace(mark, mark + '''            let arguments = ProcessInfo.processInfo.arguments
-                      for dive in try! container.mainContext.fetch(FetchDescriptor<Dive>()) where dive.mode == .snorkel {
-                          if arguments.contains("-short") {
-                              dive.log = try? JSONEncoder().encode([Sample(t: 0, d: 0), Sample(t: 20, d: 1.8), Sample(t: 60, d: 1.6), Sample(t: 90, d: 0)])
-                              dive.maxDepth = 1.8
-                              dive.duration = 90
+          s = s.replace(mark, mark + '''            if ProcessInfo.processInfo.arguments.contains("-few") {
+                          let context = container.mainContext
+                          let all = try! context.fetch(FetchDescriptor<Dive>(sortBy: [SortDescriptor(\\.start, order: .reverse)]))
+                          for mode in Mode.allCases {
+                              let dives = all.filter { $0.mode == mode }
+                              for dive in dives.dropFirst() { context.delete(dive) }
+                              if mode == .free { dives[0].maxDepth = 11.3 }
+                              if mode == .snorkel {
+                                  dives[0].log = try? JSONEncoder().encode([Sample(t: 0, d: 0), Sample(t: 20, d: 1.8), Sample(t: 60, d: 1.6), Sample(t: 90, d: 0)])
+                                  dives[0].maxDepth = 1.8
+                                  dives[0].duration = 90
+                              }
                           }
-                          if arguments.contains("-nomap") { dive.latitude = nil }
-                          if arguments.contains("-nochart") { dive.log = nil }
                       }
           '''.replace("\n          ", "\n"))
+          start = "    init() {\n        #if DEBUG\n"
+          assert s.count(start) == 1
+          s = s.replace(start, "    init() {\n        Watchdog.start()\n        #if DEBUG\n")
+          s += '''
+          enum Watchdog {
+              nonisolated static func start() {
+                  let main = mach_thread_self()
+                  let thread = Thread { watch(main) }
+                  thread.stackSize = 1 << 20
+                  thread.start()
+              }
+
+              nonisolated private static func note(_ text: String) {
+                  let line = "\\(Date.now.formatted(.iso8601)) \\(text)\\n"
+                  let file = open("/tmp/watchdog.txt", O_WRONLY | O_CREAT | O_APPEND, 0o666)
+                  guard file >= 0 else { return }
+                  _ = line.withCString { write(file, $0, strlen($0)) }
+                  close(file)
+              }
+
+              nonisolated private static func watch(_ main: thread_t) {
+                  note("START pid \\(getpid())")
+                  while true {
+                      let answered = DispatchSemaphore(value: 0)
+                      DispatchQueue.main.async { answered.signal() }
+                      var waited = 0
+                      while answered.wait(timeout: .now() + 5) == .timedOut {
+                          waited += 5
+                          note("STUCK \\(waited)s, main used \\(cpu(main))")
+                          if waited % 15 == 5 { stack(main) }
+                      }
+                      if waited > 0 { note("BACK after \\(waited)s, main used \\(cpu(main))") }
+                      Thread.sleep(forTimeInterval: 1)
+                  }
+              }
+
+              nonisolated private static func cpu(_ thread: thread_t) -> String {
+                  var info = thread_basic_info()
+                  var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
+                  let result = withUnsafeMutablePointer(to: &info) {
+                      $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                          thread_info(thread, thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
+                      }
+                  }
+                  return result == KERN_SUCCESS ? "\\(info.user_time.seconds + info.system_time.seconds)s, state \\(info.run_state)" : "?"
+              }
+
+              nonisolated private static func stack(_ thread: thread_t) {
+                  #if arch(arm64)
+                  let pcs = UnsafeMutablePointer<UInt>.allocate(capacity: 160)
+                  defer { pcs.deallocate() }
+                  var state = arm_thread_state64_t()
+                  var count = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<natural_t>.size)
+                  var n = 0
+                  guard thread_suspend(thread) == KERN_SUCCESS else { return }
+                  let result = withUnsafeMutablePointer(to: &state) {
+                      $0.withMemoryRebound(to: natural_t.self, capacity: Int(count)) {
+                          thread_get_state(thread, thread_state_flavor_t(ARM_THREAD_STATE64), $0, &count)
+                      }
+                  }
+                  if result == KERN_SUCCESS {
+                      pcs[0] = UInt(state.__pc)
+                      pcs[1] = UInt(state.__lr)
+                      n = 2
+                      var fp = UInt(state.__fp)
+                      while n < 160, fp % 8 == 0, let frame = UnsafePointer<UInt>(bitPattern: fp) {
+                          let next = frame[0], back = frame[1]
+                          if back == 0 { break }
+                          pcs[n] = back
+                          n += 1
+                          if next <= fp { break }
+                          fp = next
+                      }
+                  }
+                  thread_resume(thread)
+                  for i in 0..<n {
+                      let pc = pcs[i] & 0x0000_007F_FFFF_FFFF
+                      var info = Dl_info()
+                      if let pointer = UnsafeRawPointer(bitPattern: pc), dladdr(pointer, &info) != 0 {
+                          let image = info.dli_fname.map { String(cString: $0).split(separator: "/").last.map(String.init) ?? "?" } ?? "?"
+                          let name = info.dli_sname.map { String(cString: $0) } ?? "?"
+                          note("  \\(i) \\(image) \\(name.prefix(170))")
+                      } else {
+                          note("  \\(i) \\(String(pc, radix: 16))")
+                      }
+                  }
+                  #endif
+              }
+          }
+          '''.replace("\n          ", "\n")
           open(p, "w", encoding="utf-8").write(s)
           PY
           git diff --stat
@@ -92,51 +219,27 @@ jobs:
           RUNTIME=$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable) | .identifier | select(contains("iOS-${{ matrix.ios || 26 }}"))] | sort | last')
           PHONE=$(xcrun simctl create "${{ matrix.look }}" "${{ matrix.phone || 'iPhone 17 Pro' }}" "$RUNTIME")
           echo "PHONE=$PHONE" >> "$GITHUB_ENV"
+          echo "RUNTIME=$RUNTIME" >> "$GITHUB_ENV"
           xcrun simctl boot "$PHONE"
       - run: xcodebuild build-for-testing -quiet -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData
       - run: |
           xcrun simctl bootstatus "$PHONE"
           bad=0
-          mkdir -p samples
-          ( while true; do
-              pid=$(pgrep -f "DiveLog.app/DiveLog" | head -1)
-              [ -n "$pid" ] && echo "CPU $(date -u +%T) $(ps -o pid=,pcpu=,time=,state= -p $pid) load $(sysctl -n vm.loadavg)"
-              sleep 5
-            done ) & cpu=$!
-          ( while true; do
-              pid=$(pgrep -f "DiveLog.app/DiveLog" | head -1)
-              [ -n "$pid" ] && sudo sample $pid 1 -mayDie -file samples/$(date -u +%H%M%S).txt >/dev/null 2>&1 || true
-              sleep 14
-            done ) & where=$!
+          n=0
           for test in ${{ matrix.tests }}; do
-            xcrun simctl uninstall "$PHONE" com.example.divelog || true
-            xcodebuild test-without-building -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData -only-testing:UITests/Screenshots/$test -resultBundlePath $test.xcresult || bad=1
+            n=$((n + 1))
+            if [ $n -gt 1 ]; then
+              xcrun simctl shutdown "$PHONE"
+              xcrun simctl delete "$PHONE"
+              PHONE=$(xcrun simctl create "${{ matrix.look }}$n" "${{ matrix.phone || 'iPhone 17 Pro' }}" "$RUNTIME")
+              xcrun simctl boot "$PHONE"
+              xcrun simctl bootstatus "$PHONE" > /dev/null
+            fi
+            rm -f /tmp/watchdog.txt
+            TEST_RUNNER_LOOK=${{ matrix.look }}$n xcodebuild test-without-building -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData -only-testing:UITests/Screenshots/$test -resultBundlePath $test$n.xcresult || bad=1
+            [ -f /tmp/watchdog.txt ] && sed "s/^/WATCH $n /" /tmp/watchdog.txt || echo "WATCH $n none"
           done
-          kill $cpu $where
-          sudo chmod -R a+r samples
-          python3 - <<'PY'
-          import glob, re
-          for f in sorted(glob.glob("samples/*.txt")):
-              text = open(f, errors="replace").read()
-              if "Call graph:" not in text: print("SAMPLE", f, "none", text[:200].replace("\n", " ")); continue
-              graph = text.split("Call graph:", 1)[1].split("Total number in stack", 1)[0].split("\n")
-              main, on = [], False
-              for line in graph:
-                  if re.match(r"^    \d+ Thread_", line):
-                      on = "main-thread" in line
-                  if on: main.append(line)
-              if not main: print("SAMPLE", f, "no main"); continue
-              total = int(re.search(r"\d+", main[0]).group())
-              idle = sum(int(re.search(r"(\d+) __CFRunLoopServiceMachPort", l).group(1)) for l in main if re.search(r"\d+ __CFRunLoopServiceMachPort", l))
-              print("SAMPLE", f, "total", total, "waiting", idle)
-              if idle < total * 0.7:
-                  for l in main:
-                      n = re.search(r"\d+", l)
-                      if n and int(n.group()) >= total * 0.3: print("STACK", re.sub(r"\s+\[0x[0-9a-f,.x ]+\]", "", l)[:230])
-          PY
           exit $bad
-        env:
-          TEST_RUNNER_LOOK: ${{ matrix.look }}
       - if: ${{ !cancelled() }}
         run: |
           for f in ~/Library/Logs/DiagnosticReports/DiveLog*.ips; do [ -f "$f" ] && { echo "CRASH $f"; python3 - "$f" <<'PY'
