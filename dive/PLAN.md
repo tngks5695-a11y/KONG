@@ -3,6 +3,7 @@
 2026-12-29 기준이에요. 물속에서 재는 앱이 아니라 **다녀온 기록을 모아서 분석하는 앱**으로 방향을 바꿨어요. 예전 계획(워치 실시간 측정)은 git 기록 `525177c`에 있어요.
 
 - **확인**: 공식 문서 원문을 읽었어요.
+- **사용자 글**: 다른 다이버가 포럼에 쓴 원문을 읽었어요. 앱이 바뀌면 달라질 수 있어요.
 - **검색으로만 확인**: 원문을 못 열고 검색 결과 요약만 봤어요.
 - **미확인**: 실제 파일이나 실제 기기로만 알 수 있어요.
 
@@ -35,11 +36,12 @@ Oceanic+에는 다른 앱이 접속하는 공식 통로를 찾지 못했어요. 
 
 | 길 | 가져오는 것 | 상태 |
 |---|---|---|
-| Oceanic+ 파일 (UDDF) | 날짜, 장소, 시간, 최대 수심, 탱크 | 로그북에서 UDDF로 내보낼 수 있어요. **검색으로만 확인** ([Oceanic+ FAQ][ofaq], [사용자 글][sb1], [사용자 글][sb2]) |
+| Oceanic+ 파일 (UDDF) | 날짜, 장소와 GPS, 시간, 최대 수심 | 로그북에서 UDDF로 내보낼 수 있어요. **확인** ([FAQ][ofaq], [2.0 업데이트][oup]). 모든 다이브가 파일 하나에 담기고, 내려받는 링크가 메일로 와요. **사용자 글** ([2023년 9월][sb20]) |
 | Apple 건강 | 수심 그래프, 수온, 심박 | Ultra는 다이브 중 수심과 수온을 건강 앱에 자동으로 남겨요. **확인** ([수심][hkdepth], [수온][hktemp]) |
 
 - 같은 시각의 기록은 하나로 합쳐요. Oceanic+ 파일을 바로 읽었더니 수심 그래프가 비어 있었다는 [제보][sub279]가 있어서(검색으로만 확인), 그래프는 건강 앱에서 가져와요.
-- **탱크 압력은 워치가 못 재요.** Oceanic+ 로그북에 적어 두었다면 파일에 들어 있을 수 있지만 **미확인**이에요. 없으면 이 앱에서 직접 넣어요.
+- **탱크 압력은 워치가 못 재요.** Oceanic+ 로그북에 시작·끝 압력을 적을 수는 있어요. **확인** ([1.1.5 업데이트][oup]). 그런데 내보낸 파일에는 공기 사용량이 없었다고 해요. **사용자 글** ([2023년 9월][sb20]). 지금 버전도 그런지는 **미확인**이에요. 없으면 이 앱에서 두 숫자를 직접 넣어요.
+- 내보낸 파일의 시간대가 잘못 적혀 있었다고 해요(하와이 -10:00이 -00:10으로). **사용자 글** ([2023년 9월][sb20]). 한국은 9시간이 9분으로 읽혀서 건강 앱 기록과 어긋나게 돼요. 진짜 파일로 확인하고, 지금도 그러면 바로잡아서 읽어요.
 - 건강 앱 권한은 거절돼도 앱이 알 수 없어요([문서][hkauth]). 기록이 0개면 권한을 켜는 방법을 알려줄게요.
 - 무료 개발자 계정으로도 건강 앱을 쓸 수 있어요. **확인** ([지원 표][cap])
 
@@ -117,8 +119,8 @@ dive/
 Bundle ID는 첫 빌드를 App Store에 올린 뒤에는 못 바꿔요. 지금은 자리만 잡아 둔 `com.example.divelog`라서 3단계 전에 정해야 해요. ([문서][bundle])
 
 [ofaq]: https://www.oceanicworldwide.com/faqs/
-[sb1]: https://scubaboard.com/community/threads/apple-watch-ultra-exporting-data-from-the-oceanic-app-long-possibly-boring.631825/
-[sb2]: https://groups.google.com/g/subsurface-divelog/c/yBNY1ALNQ2c
+[oup]: https://www.oceanicworldwide.com/oceanicplus-app-updates/
+[sb20]: https://scubaboard.com/community/threads/oceanic-2-0-is-released.638129/
 [sub279]: https://github.com/submersion-app/submersion/issues/279
 [hkdepth]: https://developer.apple.com/documentation/healthkit/hkquantitytypeidentifier/underwaterdepth
 [hktemp]: https://developer.apple.com/documentation/healthkit/hkquantitytypeidentifier/watertemperature
