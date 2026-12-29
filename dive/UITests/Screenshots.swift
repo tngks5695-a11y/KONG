@@ -110,7 +110,7 @@ final class Screenshots: XCTestCase {
         shot("\(look)-14-add")
         // 시트 바깥을 누르면 닫혀요. 쓸어내리기는 시트 위에서 시작하지 않을 때가 있어요.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
-        XCTAssertTrue(app.staticTexts["어디서 가져올까요?"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["어디서 가져올까요?"].waitForNonExistence(timeout: 60))
 
         app.tabBars.buttons["기록"].tap()
         shot("\(look)-15-list")
@@ -165,8 +165,9 @@ final class Screenshots: XCTestCase {
         return found
     }
 
+    /// 서버의 시뮬레이터는 가끔 1분 가까이 멈춰서 넉넉히 기다려요.
     func has(_ text: String) -> Bool {
-        descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: 5)
+        descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: 60)
     }
 
     func type(_ text: String, into label: String) {
