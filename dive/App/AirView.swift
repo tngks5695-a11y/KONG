@@ -90,7 +90,7 @@ struct AirView: View {
     /// 고른 기준에서 보이는 경향 한 줄
     private func finding(_ dives: [Dive]) -> String {
         let dots = points(dives)
-        guard dots.count > 1 else { return "비교할 기록이 두 개가 되면 그래프로 보여드릴게요." }
+        guard dots.count > 1 else { return "\(axis == .temperature ? "수온이 있는" : "비교할") 기록이 두 개가 되면 그래프로 보여드릴게요." }
         let trend = slope(dots.map { ($0.x, $0.y) })
         switch axis {
         case .order:

@@ -54,7 +54,7 @@ struct TrendChart: View {
         .chartYScale(domain: .automatic(includesZero: Set(points.map(\.y)).count == 1))
         .chartXAxis {
             AxisMarks { value in
-                if let x = value.as(Double.self), x == x.rounded() { AxisValueLabel(x.formatted()).foregroundStyle(Color.sub) }
+                if let x = value.as(Double.self), x == x.rounded() { AxisValueLabel(x.formatted(), anchor: .top).foregroundStyle(Color.sub) }
             }
         }
         .chartYAxis {
