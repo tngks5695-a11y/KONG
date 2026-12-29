@@ -15,7 +15,6 @@
 - `[ ]` 빈칸을 채워요. 다이빙 자격과 경력은 사실만 적어요.
 - 이 저장소는 공개예요. 이름, 연락처, 자격 번호는 여기 말고 신청서에만 적어요.
 - 앱은 아직 만드는 중이라 영어 본문도 "will"로 썼어요. 신청할 때 끝난 항목은 고쳐요.
-- 6번의 "1 m, the accuracy Apple states"는 검색 결과로만 봤어요. 보내기 전에 Apple의 Ultra 2 사양 페이지에서 확인해요.
 - 7번의 선택 문장은 비용이 드는 약속이에요. 정말 할 때만 남겨요.
 
 ## 영어 본문
@@ -54,11 +53,11 @@ Recreational use from 0 to 40 m. The app will not support planned decompression,
 
 1. Automated tests with simulated dives: a 40-minute snorkel, six freedives to 15 m, a 42-minute scuba dive to 18 m, a rapid ascent, a sensor dropout, and a dive past the depth limit.
 2. Shallow-water snorkeling tests on Apple Watch Ultra 2 with the Shallow Depth and Pressure entitlement.
-3. With this entitlement: supervised tests at [pressure chamber or dive center], comparing the app with a certified dive computer ([model]) at 5, 10, 18, 30, and 40 m. We will treat any difference larger than 1 m, the accuracy Apple states for the depth gauge, as a failure to investigate before further diving.
+3. With this entitlement: supervised tests at [pressure chamber or dive center], comparing the app with a certified dive computer ([model]) at 5, 10, 18, 30, and 40 m. We will treat any difference larger than 1 m as a failure to investigate before further diving.
 
 **7. Certification status**
 
-We do not hold EN 13319 certification today. Please tell us whether it is required for the development entitlement or only for distribution.
+Apple Watch Ultra 2 is certified to EN 13319, but our app holds no EN 13319 certification of its own today. Please tell us whether the app needs one for the development entitlement or only for distribution.
 [Optional: We will arrange independent EN 13319 testing before we request the distribution entitlement.]
 
 **8. About the developer**
@@ -75,5 +74,5 @@ We do not hold EN 13319 certification today. Please tell us whether it is requir
 | 4 | 기록은 기기 안에만 저장해요. 서버, 계정, 광고가 없어요 |
 | 5 | 요청하신 안전 규칙을 그대로 옮겼어요. NDL은 검증 전까지 화면에 넣지 않는다고 적었어요 |
 | 6 | 가짜 다이브 → 얕은 물 → 인증된 다이브 컴퓨터와 비교 순서로 시험해요 |
-| 7 | EN 13319 인증이 없다고 솔직하게 적고, 개발용에도 필요한지 물어요 |
+| 7 | 시계는 EN 13319 인증을 받았지만([비교표](https://www.apple.com/watch/compare/)) 앱은 따로 받은 인증이 없다고 적고, 개발용에도 필요한지 물어요 |
 | 8 | 개발자 소개는 직접 채워요 |
