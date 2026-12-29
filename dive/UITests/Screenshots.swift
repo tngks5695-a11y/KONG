@@ -171,6 +171,9 @@ final class Screenshots: XCTestCase {
 
     func type(_ text: String, into label: String) {
         let field = textFields[label]
+        // 키보드 위에 붙은 저장 버튼에 가려지면 화면을 올려서 눌러요.
+        let save = buttons.matching(NSPredicate(format: "label ENDSWITH '저장하기'")).firstMatch
+        for _ in 0..<3 where save.exists && field.frame.maxY > save.frame.minY - 12 { swipeUp(velocity: .slow) }
         field.tap()
         field.typeText(text)
     }
