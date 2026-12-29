@@ -89,7 +89,7 @@ final class Screenshots: XCTestCase {
         app.card("가장 많이 간 곳").tap()
         // 문섬 옆의 섬 두 곳은 멀리서 보면 한 점으로 묶여요
         XCTAssertTrue(app.has("문섬 외 2곳 7깡"))
-        sleep(3) // 지도 조각을 받는 시간
+        sleep(8) // 지도 조각을 받는 시간
         shot("\(look)-09-places")
         app.back()
 

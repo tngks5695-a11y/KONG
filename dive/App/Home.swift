@@ -192,6 +192,8 @@ private struct Sparkline: View {
         .chartYAxis(.hidden)
         .chartYScale(domain: .automatic(includesZero: false))
         .frame(width: 72, height: 40)
+        // 값이 하나뿐이면 점만 떠서 무슨 뜻인지 알 수 없어요.
+        .opacity(values.count > 1 ? 1 : 0)
         .accessibilityHidden(true)
     }
 }
