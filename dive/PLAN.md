@@ -100,7 +100,7 @@ dive/
 └─ UITests/            모든 화면을 눌러 보고 사진을 남기는 테스트
 ```
 
-올릴 때마다 GitHub Actions(`.github/workflows/dive.yml`)가 테스트, 빌드, 스크린샷까지 해요. 공개 저장소라 무료예요. ([문서][gha])
+올릴 때마다 GitHub Actions(`.github/workflows/dive.yml`)가 테스트, 빌드, 스크린샷까지 해요. 화면 테스트는 iOS 26과, 지원하는 가장 낮은 버전인 iOS 18에서 돌려요. 공개 저장소라 무료예요. ([문서][gha])
 
 ## 7. 디자인
 

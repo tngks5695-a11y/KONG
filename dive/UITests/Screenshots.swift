@@ -73,6 +73,7 @@ final class Screenshots: XCTestCase {
         shot("\(look)-04-home-scuba")
         app.swipeUp()
         shot("\(look)-05-home-scuba-more")
+        app.swipeDown()
 
         app.card("최근 호흡량").tap()
         XCTAssertTrue(app.has("그 전 5깡보다"))
@@ -84,6 +85,7 @@ final class Screenshots: XCTestCase {
         shot("\(look)-08-air-more")
         app.back()
 
+        app.swipeUp()
         app.card("가장 많이 간 곳").tap()
         // 문섬 옆의 섬 두 곳은 멀리서 보면 한 점으로 묶여요
         XCTAssertTrue(app.has("문섬 외 2곳 7깡"))
@@ -106,7 +108,9 @@ final class Screenshots: XCTestCase {
         app.buttons["기록 가져오기"].tap()
         XCTAssertTrue(app.has("어디서 가져올까요?"))
         shot("\(look)-14-add")
-        app.swipeDown(velocity: .fast)
+        // 시트 바깥을 누르면 닫혀요. 쓸어내리기는 시트 위에서 시작하지 않을 때가 있어요.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        XCTAssertTrue(app.staticTexts["어디서 가져올까요?"].waitForNonExistence(timeout: 5))
 
         app.tabBars.buttons["기록"].tap()
         shot("\(look)-15-list")
@@ -154,10 +158,10 @@ final class Screenshots: XCTestCase {
 }
 
 @MainActor private extension XCUIApplication {
-    /// 이 글자가 들어간 버튼(카드나 목록 한 줄). 없으면 내려가며 찾아요.
+    /// 이 글자가 들어간 버튼(카드나 목록 한 줄). 없거나 탭 막대에 가리면 내려가며 찾아요.
     func card(_ text: String) -> XCUIElement {
         let found = buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
-        for _ in 0..<8 where !found.exists { swipeUp() }
+        for _ in 0..<8 where !found.exists || found.frame.midY > frame.maxY - 90 { swipeUp(velocity: .slow) }
         return found
     }
 
