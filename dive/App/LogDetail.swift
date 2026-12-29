@@ -84,10 +84,10 @@ struct LogDetail: View {
     private var facts: [(String, String)] {
         let figures: [(String, String)?] = [
             ("시간", timeText(dive.duration)),
-            // 프리다이빙은 수면에서 쉰 시간이 섞여서 평균 수심이 뜻이 없어요.
-            dive.mode == .free
-                ? dive.longest.map { ("가장 오래 잠수", timeText($0)) }
-                : dive.averageDepth.map { ("평균 수심", units.depthText($0)) },
+            // 프리다이빙과 스노클링은 수면에 있던 시간이 섞여서 평균 수심이 뜻이 없어요.
+            dive.mode == .scuba ? dive.averageDepth.map { ("평균 수심", units.depthText($0)) } : nil,
+            dive.longest.map { ("가장 오래 잠수", timeText($0)) },
+            dive.mode == .snorkel && !samples.isEmpty ? ("잠수 횟수", "\(samples.plunges.count)번") : nil,
             dive.temperature.map { ("가장 찬 수온", units.temperatureText($0)) },
             samples.compactMap(\.h).average.map { ("평균 심박", "\(Int($0))회") },
         ]

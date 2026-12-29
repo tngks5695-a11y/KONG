@@ -121,6 +121,7 @@ final class Screenshots: XCTestCase {
         app.card("마지막 다이브").tap()
         XCTAssertTrue(app.has("최대 수심"))
         app.swipeUp()
+        XCTAssertTrue(app.has("잠수 횟수"))
         shot("\(look)-13b-detail-snorkel")
         app.back()
 
