@@ -19,22 +19,19 @@ struct AirSheet: View {
                 Text("탱크 압력을 알려 주세요").titleFont()
                 NumberField(label: "시작 압력", unit: units.pressureUnit, value: $start)
                 NumberField(label: "끝 압력", unit: units.pressureUnit, value: $end)
+                if let problem { Text(problem).bold().foregroundStyle(Color.warn) }
                 // 수심 그래프가 있으면 거기서 계산한 값을 써요.
                 if dive.log == nil {
                     NumberField(label: "평균 수심", unit: units.depthUnit, value: $averageDepth)
                 }
                 TankPicker(title: "탱크 크기", liters: $liters)
-                if let problem {
-                    Text(problem).bold().foregroundStyle(Color.warn)
-                } else if let air {
-                    Figure(label: "호흡량", value: "분당 \(units.airText(air))")
-                }
             }
             .padding(20)
         }
         .background(Color.ground)
         .scrollDismissesKeyboard(.interactively)
-        .bottomButton("공기 기록 저장하기", disabled: air == nil || problem != nil) {
+        // 계산한 값은 키보드에 가리지 않는 저장 버튼에 보여줘요.
+        .bottomButton(air.map { "호흡량 분당 \(units.airText($0))로 저장하기" } ?? "공기 기록 저장하기", disabled: air == nil) {
             dive.tankLiters = liters
             dive.tankStart = tank?.start
             dive.tankEnd = tank?.end
@@ -69,7 +66,7 @@ struct AirSheet: View {
     }
 
     private var air: Double? {
-        guard let tank, let depth else { return nil }
+        guard problem == nil, let tank, let depth else { return nil }
         return tank.perMinute(minutes: dive.duration / 60, averageDepth: depth)
     }
 
@@ -102,10 +99,11 @@ struct NumberField: View {
     @Binding var value: Double?
 
     var body: some View {
-        Panel {
+        FieldPanel { typing in
             Text(label).font(.subheadline).foregroundStyle(Color.text)
             HStack(alignment: .firstTextBaseline) {
                 TextField("0", value: $value, format: .number)
+                    .focused(typing)
                     .keyboardType(.decimalPad)
                     .font(.title2.bold())
                     .monospacedDigit()

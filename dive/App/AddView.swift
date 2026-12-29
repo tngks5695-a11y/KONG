@@ -63,9 +63,9 @@ struct WriteView: View {
                 }
                 .pickerStyle(.segmented)
                 DatePicker("들어간 시각", selection: $start, in: ...Date.now).foregroundStyle(Color.title)
-                Panel {
+                FieldPanel { typing in
                     Text("장소").font(.subheadline).foregroundStyle(Color.text)
-                    TextField("예: 문섬", text: $place).font(.title2.bold()).foregroundStyle(Color.title).accessibilityLabel("장소")
+                    TextField("예: 문섬", text: $place).focused(typing).font(.title2.bold()).foregroundStyle(Color.title).accessibilityLabel("장소")
                 }
                 NumberField(label: "최대 수심", unit: units.depthUnit, value: $maxDepth)
                 if let problem { Text(problem).bold().foregroundStyle(Color.warn) }

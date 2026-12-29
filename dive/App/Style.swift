@@ -95,6 +95,7 @@ private struct BigButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.bold())
+            .multilineTextAlignment(.center)
             .foregroundStyle(.white)
             .padding(8)
             .frame(maxWidth: .infinity, minHeight: 56)
@@ -112,6 +113,16 @@ struct Panel<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
             .background(Color.panel, in: .rect(cornerRadius: 20))
+    }
+}
+
+/// 글자를 쓰는 회색 면. 글자 칸은 얇아서, 면 어디를 눌러도 쓸 수 있게 해요.
+struct FieldPanel<Content: View>: View {
+    @ViewBuilder var content: (FocusState<Bool>.Binding) -> Content
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        Panel { content($typing) }.onTapGesture { typing = true }
     }
 }
 

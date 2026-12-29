@@ -50,9 +50,9 @@ struct LogDetail: View {
 
                 PhotoRow(dive: dive)
 
-                Panel {
+                FieldPanel { typing in
                     Text("메모").font(.body.bold()).foregroundStyle(Color.title)
-                    TextField("본 것, 조류, 시야를 적어 보세요", text: $dive.note, axis: .vertical).foregroundStyle(Color.title)
+                    TextField("본 것, 조류, 시야를 적어 보세요", text: $dive.note, axis: .vertical).focused(typing).foregroundStyle(Color.title)
                 }
             }
             .padding(.horizontal, 20)

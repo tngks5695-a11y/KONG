@@ -29,15 +29,17 @@ final class Screenshots: XCTestCase {
 
         app.buttons["공기 기록 넣기"].tap()
         app.type("20", into: "시작 압력")
-        app.type("60", into: "끝 압력")
+        // 글자 칸이 아니라 회색 면의 이름을 눌러도 쓸 수 있어야 해요.
+        app.staticTexts["끝 압력"].tap()
+        app.typeText("60")
         XCTAssertTrue(app.has("끝 압력은 시작 압력보다 작아야 해요."))
         XCTAssertFalse(app.buttons["공기 기록 저장하기"].isEnabled)
         app.type("0", into: "시작 압력")
         app.type("12", into: "평균 수심")
         // (200 - 60) × 11.1 ÷ 40 ÷ 2.2
-        XCTAssertTrue(app.has("분당 17.7L"))
+        XCTAssertTrue(app.has("호흡량 분당 17.7L로 저장하기"))
         shot("\(look)-3-air")
-        app.buttons["공기 기록 저장하기"].tap()
+        app.buttons["호흡량 분당 17.7L로 저장하기"].tap()
         XCTAssertTrue(app.has("200bar → 60bar"))
         shot("\(look)-4-detail")
 
@@ -142,7 +144,17 @@ final class Screenshots: XCTestCase {
         shot("\(look)-21-settings")
         app.segmentedControls.buttons["ft · ℉ · psi"].tap()
         app.tabBars.buttons["기록"].tap()
-        XCTAssertTrue(app.has("81ft"))
+        app.card("81ft").tap()
+        app.card("공기 기록 고치기").tap()
+        XCTAssertTrue(app.has("cu ft로 저장하기"))
+        shot("\(look)-22-air-form")
+        app.buttons.matching(NSPredicate(format: "label ENDSWITH '로 저장하기'")).firstMatch.tap()
+        app.back()
+        app.tabBars.buttons["홈"].tap()
+        app.buttons["기록 가져오기"].tap()
+        app.card("직접 쓰기").tap()
+        XCTAssertTrue(app.has("다이브를 적어 주세요"))
+        shot("\(look)-23-write-form")
     }
 
     @MainActor private func launch(_ arguments: [String]) -> XCUIApplication {
@@ -177,9 +189,12 @@ final class Screenshots: XCTestCase {
 
     func type(_ text: String, into label: String) {
         let field = textFields[label]
-        // 키보드 위에 붙은 저장 버튼에 가려지면 화면을 올려서 눌러요.
+        // 키보드 위에 붙은 저장 버튼에 가려지면 손가락으로 끌어 올려서 눌러요. swipeUp으로는 안 움직일 때가 있었어요.
         let save = buttons.matching(NSPredicate(format: "label ENDSWITH '저장하기'")).firstMatch
-        for _ in 0..<3 where save.exists && field.frame.maxY > save.frame.minY - 12 { swipeUp(velocity: .slow) }
+        for _ in 0..<3 where save.exists && field.frame.maxY > save.frame.minY - 12 {
+            let start = coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 8, dy: save.frame.minY - 20))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
         field.tap()
         field.typeText(text)
     }
