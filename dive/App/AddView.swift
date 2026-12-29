@@ -4,6 +4,7 @@ import SwiftUI
 /// 기록을 어디서 가져올지 고르는 시트
 struct AddView: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var height = PresentationDetent.medium
 
     var body: some View {
         NavigationStack {
@@ -13,7 +14,8 @@ struct AddView: View {
                     source("Oceanic+ 파일", "로그북에서 내보낸 파일을 골라요")
                     source("Apple 건강", "워치가 남긴 수심과 수온을 가져와요")
                     PanelLink {
-                        WriteView { dismiss() }
+                        // 절반 높이에서 키보드가 뜨면 아래 칸까지 못 올라갈 때가 있어서, 양식은 끝까지 키워서 열어요.
+                        WriteView { dismiss() }.onAppear { height = .large }
                     } content: {
                         Figure(label: "종이 로그북도 옮겨 적을 수 있어요", value: "직접 쓰기")
                     }
@@ -23,7 +25,7 @@ struct AddView: View {
             }
             .background(Color.ground)
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $height)
         .presentationDragIndicator(.visible)
     }
 

@@ -189,10 +189,10 @@ final class Screenshots: XCTestCase {
 
     func type(_ text: String, into label: String) {
         let field = textFields[label]
-        // 키보드 위에 붙은 저장 버튼에 가려지면 손가락으로 끌어 올려서 눌러요. swipeUp으로는 안 움직일 때가 있었어요.
+        // 저장 버튼에 가려지면 사람처럼 양식 위를 끌어 올려서 눌러요. swipeUp은 저장 버튼 위에서 시작해서 안 움직여요.
         let save = buttons.matching(NSPredicate(format: "label ENDSWITH '저장하기'")).firstMatch
         for _ in 0..<3 where save.exists && field.frame.maxY > save.frame.minY - 12 {
-            let start = coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 8, dy: save.frame.minY - 20))
+            let start = coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: save.frame.minY - 20))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)), withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         field.tap()
