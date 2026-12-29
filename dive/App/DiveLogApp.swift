@@ -42,10 +42,13 @@ struct DiveLogApp: App {
 }
 
 private struct MainView: View {
+    /// 지운 기록이 홈 탭에 열려 있을 수 있어서, 지울 때마다 홈을 첫 화면으로 되돌려요.
+    @State private var deletions = 0
+
     var body: some View {
         TabView {
-            Tab("홈", systemImage: "house.fill") { HomeView() }
-            Tab("기록", systemImage: "list.bullet") { LogList() }
+            Tab("홈", systemImage: "house.fill") { HomeView().id(deletions) }
+            Tab("기록", systemImage: "list.bullet") { LogList { deletions += 1 } }
             Tab("설정", systemImage: "gearshape.fill") { SettingsView() }
         }
     }

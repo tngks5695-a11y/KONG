@@ -2,6 +2,7 @@ import SwiftData
 import SwiftUI
 
 struct LogList: View {
+    let deleted: () -> Void
     @Query(sort: \Dive.start, order: .reverse) private var dives: [Dive]
     @Environment(\.modelContext) private var context
     @State private var deleting: Dive?
@@ -40,7 +41,10 @@ struct LogList: View {
                 presenting: deleting
             ) { dive in
                 Button("그대로 두기", role: .cancel) {}
-                Button("기록 지우기", role: .destructive) { context.delete(dive) }
+                Button("기록 지우기", role: .destructive) {
+                    context.delete(dive)
+                    deleted()
+                }
             } message: { dive in
                 Text("\(dive.dayText) \(dive.placeName) 기록이에요. 사진과 메모도 함께 지워지고 되돌릴 수 없어요.")
             }

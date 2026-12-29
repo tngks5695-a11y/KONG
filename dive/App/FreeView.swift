@@ -38,7 +38,7 @@ struct FreeView: View {
                     xName: "들어간 순서",
                     yName: showsTime ? "가장 오래 잠수한 시간" : "가장 깊은 수심",
                     connected: true,
-                    yText: { showsTime ? timeText($0 * 60) : "\($0.formatted(.number.precision(.fractionLength(0))))\(units.depthUnit)" },
+                    yText: { showsTime ? timeText($0 * 60) : "\($0.formatted(.number.precision(.fractionLength(0...1))))\(units.depthUnit)" },
                     picked: $picked
                 )
 

@@ -18,6 +18,11 @@ struct TrendChart: View {
     @Binding var picked: UUID?
 
     var body: some View {
+        // 점 하나로는 달라진 걸 볼 수 없고, 세로축이 거꾸로 그려지기도 해요.
+        if points.count > 1 { chart }
+    }
+
+    @ViewBuilder private var chart: some View {
         let xs = points.map(\.x), low = xs.min() ?? 0, high = xs.max() ?? 0
         let margin = max((high - low) * 0.05, 0.5)
         Chart {
@@ -48,7 +53,7 @@ struct TrendChart: View {
         .chartYScale(domain: .automatic(includesZero: false))
         .chartXAxis {
             AxisMarks { value in
-                if let x = value.as(Double.self), x == x.rounded() { AxisValueLabel().foregroundStyle(Color.sub) }
+                if let x = value.as(Double.self), x == x.rounded() { AxisValueLabel(x.formatted()).foregroundStyle(Color.sub) }
             }
         }
         .chartYAxis {

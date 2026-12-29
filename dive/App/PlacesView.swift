@@ -12,7 +12,9 @@ struct Place: Identifiable {
 
     /// 많이 간 순
     static func ranked(_ dives: [Dive]) -> [Place] {
-        Dictionary(grouping: dives.filter { !$0.place.isEmpty }, by: \.place)
+        // 이름 앞뒤에 빈칸이 섞여도 같은 곳이에요.
+        Dictionary(grouping: dives) { $0.place.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.key.isEmpty }
             .map { Place(name: $0.key, dives: $0.value) }
             .sorted { ($1.dives.count, $0.name) < ($0.dives.count, $1.name) }
     }

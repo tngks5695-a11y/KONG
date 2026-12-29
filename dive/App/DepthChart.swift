@@ -58,13 +58,16 @@ struct DepthChart: View {
             .chartYAxis {
                 AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
                     AxisGridLine().foregroundStyle(Color.panel)
-                    AxisValueLabel { if let depth = value.as(Double.self) { Text("\(Int(depth))\(units.depthUnit)") } }.foregroundStyle(Color.sub)
+                    // 얕거나 짧은 기록은 눈금이 1보다 촘촘해서, 딱 떨어지는 눈금에만 적어요.
+                    if let depth = value.as(Double.self), depth == depth.rounded() {
+                        AxisValueLabel("\(Int(depth))\(units.depthUnit)").foregroundStyle(Color.sub)
+                    }
                 }
             }
             .chartXAxis {
                 AxisMarks(values: .automatic(desiredCount: 5)) { value in
                     // 오른쪽 끝에 붙은 글자는 잘려서 빼요.
-                    if let minute = value.as(Double.self), minute < end * 0.88 {
+                    if let minute = value.as(Double.self), minute == minute.rounded(), minute < end * 0.88 {
                         AxisValueLabel("\(Int(minute))분").foregroundStyle(Color.sub)
                     }
                 }

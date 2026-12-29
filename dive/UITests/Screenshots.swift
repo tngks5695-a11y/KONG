@@ -59,12 +59,17 @@ final class Screenshots: XCTestCase {
         XCTAssertTrue(app.has("분당 17.7L"))
         XCTAssertTrue(app.has("범섬2"))
 
+        app.card("최근 호흡량").tap()
+        XCTAssertTrue(app.has("비교할 기록이 두 개가 되면"))
+        // 이 화면을 홈에 열어 둔 채로 기록 탭에서 지워요.
         app.tabBars.buttons["기록"].tap()
         app.card("18.0m").swipeLeft()
         app.buttons["지우기"].tap()
         shot("\(look)-6-delete")
         app.buttons["기록 지우기"].tap()
         XCTAssertTrue(app.has("아직 기록이 없어요"))
+        app.tabBars.buttons["홈"].tap()
+        XCTAssertTrue(app.buttons["기록 가져오기"].waitForExistence(timeout: 60))
     }
 
     /// 가짜 기록 20개로 켜서 모든 화면을 둘러봐요.

@@ -89,15 +89,17 @@ struct AirView: View {
 
     /// 고른 기준에서 보이는 경향 한 줄
     private func finding(_ dives: [Dive]) -> String {
-        let trend = slope(points(dives).map { ($0.x, $0.y) })
+        let dots = points(dives)
+        guard dots.count > 1 else { return "비교할 기록이 두 개가 되면 그래프로 보여드릴게요." }
+        let trend = slope(dots.map { ($0.x, $0.y) })
         switch axis {
         case .order:
             return "그래프를 훑으면 그날의 기록이 보여요."
         case .temperature:
-            guard let trend else { return "수온과는 뚜렷한 관계가 없어요." }
+            guard let trend else { return "수온과는 아직 뚜렷한 관계가 안 보여요." }
             return "물이 \(trend < 0 ? "찰수록" : "따뜻할수록") 공기를 더 많이 마시는 편이에요."
         case .depth:
-            guard let trend else { return "수심과는 뚜렷한 관계가 없어요." }
+            guard let trend else { return "수심과는 아직 뚜렷한 관계가 안 보여요." }
             return "\(trend < 0 ? "얕을수록" : "깊을수록") 공기를 더 많이 마시는 편이에요."
         }
     }

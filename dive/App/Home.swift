@@ -28,6 +28,8 @@ struct HomeView: View {
                                 note: "\(last.dayText) · \(units.depthText(last.maxDepth)) · \(timeText(last.duration))"
                             )
                         }
+                        // 열어 둔 기록의 날짜를 앞으로 고쳐도 새 마지막 다이브로 바뀌지 않게
+                        .id(last.id)
                     } else {
                         EmptyLog()
                     }
