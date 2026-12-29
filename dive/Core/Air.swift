@@ -15,14 +15,15 @@ struct Tank: Hashable {
     }
 }
 
+extension [Double] {
+    var average: Double? { isEmpty ? nil : reduce(0, +) / Double(count) }
+}
+
 /// 최근 `count`개의 평균과, 바로 앞 `count`개보다 달라진 양. 앞이 모자라면 비교하지 않아요.
 func recentChange(_ values: [Double], count: Int = 5) -> (average: Double, change: Double?)? {
-    guard !values.isEmpty else { return nil }
-    let recent = values.suffix(count)
-    let before = values.dropLast(recent.count).suffix(count)
-    let average = recent.reduce(0, +) / Double(recent.count)
-    guard before.count == count else { return (average, nil) }
-    return (average, average - before.reduce(0, +) / Double(count))
+    guard let average = Array(values.suffix(count)).average else { return nil }
+    let before = Array(values.dropLast(count).suffix(count))
+    return (average, before.count == count ? before.average.map { average - $0 } : nil)
 }
 
 /// x가 1 커질 때 y가 달라지는 양(최소제곱 직선의 기울기).

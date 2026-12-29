@@ -80,7 +80,13 @@ func dive(_ corners: (Double, Double)...) -> [Sample] {
     #expect(near(found.first?.duration, 28, 1))
     #expect(found.first?.restRatio == nil)
     #expect(near(found.last?.restRatio, 92.0 / 28, 0.3))
-    #expect(near(found.last?.down, 19, 1))
+}
+
+@Test func plungeSpeedLeavesOutBottomTime() {
+    // 초당 1m로 내려가 30초 버티고 초당 0.5m로 올라와요
+    let found = dive((0, 0), (20, 20), (50, 19.8), (90, 0), (100, 0)).plunges
+    #expect(near(found.first?.down, 1, 0.1))
+    #expect(near(found.first?.up, 0.5, 0.05))
 }
 
 @Test func plungeOpenAtTheEndStillCounts() {

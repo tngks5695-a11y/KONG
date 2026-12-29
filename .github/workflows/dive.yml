@@ -12,21 +12,36 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: swift test
   screens:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        test: [testLight, testDark, testLargeText, testWriteAndDelete]
+        include:
+          - { look: light, test: testEveryScreen }
+          - { look: dark, test: testEveryScreen }
+          - { look: large, test: testEveryScreen }
+          - { look: write, test: testWriteAndDelete }
     steps:
-      - uses: actions/checkout@v4
-      - run: >
-          xcodebuild test -project DiveLog.xcodeproj -scheme DiveLog
-          -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
-          -only-testing:UITests/Screenshots/${{ matrix.test }} -resultBundlePath out.xcresult
+      - uses: actions/checkout@v6
+      # 가상 iPhone은 켜는 데 몇 분 걸려서 빌드와 동시에 켜요.
+      - run: |
+          PHONE=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries | sort_by(.key)[] | select(.key | contains("iOS")) | .value[] | select(.name == "iPhone 17 Pro") | .udid] | last')
+          echo "PHONE=$PHONE" >> "$GITHUB_ENV"
+          xcrun simctl boot "$PHONE"
+      - run: xcodebuild build-for-testing -quiet -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData
+      - run: |
+          xcrun simctl bootstatus "$PHONE"
+          case ${{ matrix.look }} in
+            dark) xcrun simctl ui "$PHONE" appearance dark ;;
+            large) xcrun simctl ui "$PHONE" content_size accessibility-extra-large ;;
+          esac
+      - run: xcodebuild test-without-building -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData -only-testing:UITests/Screenshots/${{ matrix.test }} -resultBundlePath out.xcresult
+        env:
+          TEST_RUNNER_LOOK: ${{ matrix.look }}
       # 아티팩트를 내려받을 수 없는 곳에서도 보려고 화면 사진을 로그에 글자로 남겨요.
       - if: ${{ !cancelled() }}
         run: |
@@ -43,4 +58,4 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: { name: '${{ matrix.test }}', path: dive/shots/*.jpg }
+        with: { name: 'screens-${{ matrix.look }}', path: dive/shots/*.jpg }

@@ -42,12 +42,11 @@ struct AirView: View {
                     xName: axis == .order ? "깡 순서" : axis == .temperature ? "수온(\(units.temperatureUnit))" : "평균 수심(\(units.depthUnit))",
                     yName: "분당 호흡량",
                     connected: axis == .order,
-                    yText: { $0.formatted(.number.precision(.fractionLength(units.imperial ? 2 : 1))) },
+                    yText: { $0.formatted(.number.precision(.fractionLength(0...(units.imperial ? 2 : 1)))) },
                     picked: $picked
                 )
 
-                let places = Place.ranked(measured)
-                if !places.isEmpty { byPlace(places) }
+                PlaceTable(title: "장소별 평균", dives: measured, value: { $0.compactMap(\.air).average }, text: units.airText, order: <)
 
                 Panel {
                     Text("어떻게 계산했나요?").font(.body.bold()).foregroundStyle(Color.title)
@@ -100,24 +99,6 @@ struct AirView: View {
         case .depth:
             guard let trend else { return "수심과는 뚜렷한 관계가 없어요." }
             return "\(trend < 0 ? "얕을수록" : "깊을수록") 공기를 더 많이 마시는 편이에요."
-        }
-    }
-
-    private func byPlace(_ places: [Place]) -> some View {
-        let rows = places.map { place in
-            (name: place.name, count: place.dives.count, air: place.dives.compactMap(\.air).reduce(0, +) / Double(place.dives.count))
-        }.sorted { $0.air < $1.air }
-        return Panel {
-            Text("장소별 평균").font(.body.bold()).foregroundStyle(Color.title)
-            ForEach(rows, id: \.name) { row in
-                HStack(alignment: .firstTextBaseline) {
-                    Text(row.name).foregroundStyle(Color.title)
-                    Text("\(row.count)깡").font(.subheadline).foregroundStyle(Color.text)
-                    Spacer()
-                    Text(units.airText(row.air)).monospacedDigit().foregroundStyle(Color.title)
-                }
-                .accessibilityElement(children: .combine)
-            }
         }
     }
 }

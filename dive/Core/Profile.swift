@@ -16,9 +16,9 @@ struct Plunge: Hashable {
     var start: Double
     var duration: Double
     var depth: Double
-    /// 1m에서 가장 깊은 곳까지, 다시 1m까지 걸린 초
-    var down: Double
-    var up: Double
+    /// 하강·상승 속도(m/초). 바닥에 머문 시간이 섞이지 않게 가장 깊은 곳의 90%까지만 재요.
+    var down: Double?
+    var up: Double?
     /// 앞 잠수가 끝난 뒤 쉰 시간이 앞 잠수 시간의 몇 배인지. 첫 잠수는 nil
     var restRatio: Double?
 }
@@ -63,12 +63,17 @@ extension [Sample] {
         var result: [Plunge] = []
         var run: [(t: Double, d: Double)] = []
 
+        func speed(_ point: (t: Double, d: Double), _ surface: Double) -> Double? {
+            point.t == surface ? nil : (point.d - 1) / abs(point.t - surface)
+        }
+
         func finish(at end: Double) {
             defer { run = [] }
-            guard let first = run.first, let bottom = run.max(by: { $0.d < $1.d }), end - first.t > 5 else { return }
+            guard let first = run.first, let depth = run.map(\.d).max(), end - first.t > 5 else { return }
+            let deep = run.filter { $0.d >= depth * 0.9 }
             result.append(Plunge(
-                start: first.t, duration: end - first.t, depth: bottom.d,
-                down: bottom.t - first.t, up: end - bottom.t,
+                start: first.t, duration: end - first.t, depth: depth,
+                down: speed(deep[0], first.t), up: speed(deep[deep.count - 1], end),
                 restRatio: result.last.map { (first.t - $0.start - $0.duration) / $0.duration }
             ))
         }

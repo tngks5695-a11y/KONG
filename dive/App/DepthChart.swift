@@ -52,6 +52,7 @@ struct DepthChart: View {
                     }
                 }
             }
+            .chartXScale(domain: 0...max(samples.last?.t ?? 0, 60) / 60)
             .chartYScale(domain: .automatic(reversed: true))
             .chartYAxis {
                 AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
@@ -68,6 +69,7 @@ struct DepthChart: View {
             .chartXSelection(value: Binding(get: { minute }, set: { minute = $0 ?? minute }))
             .accessibilityLabel("수심 그래프")
             .frame(height: 220)
+            .plotText()
         }
     }
 

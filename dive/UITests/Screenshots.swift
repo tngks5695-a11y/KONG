@@ -2,18 +2,13 @@ import XCTest
 
 /// 가짜 기록 20개로 켜서 모든 화면을 열어 보고 사진을 남겨요.
 final class Screenshots: XCTestCase {
-    @MainActor func testLight() { tour("light", .light) }
-
-    @MainActor func testDark() { tour("dark", .dark) }
-
-    @MainActor func testLargeText() {
-        tour("large", .light, ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
-    }
+    /// 사진 이름 앞에 붙는 말. 밝기와 글자 크기는 dive.yml이 시뮬레이터에 미리 맞춰 둬요.
+    private let look = ProcessInfo.processInfo.environment["LOOK"] ?? "light"
 
     /// 직접 쓰고, 공기 기록을 넣고, 지우기까지
     @MainActor func testWriteAndDelete() {
-        let app = launch(.light)
-        passOnboarding(app)
+        let app = launch()
+        for title in ["안전 안내 보기", "알겠어요, 계속하기", "시작하기"] { app.buttons[title].tap() }
         XCTAssertTrue(app.has("12깡"))
 
         app.buttons["기록 가져오기"].tap()
@@ -49,8 +44,8 @@ final class Screenshots: XCTestCase {
         XCTAssertTrue(app.has("12깡"))
     }
 
-    @MainActor private func tour(_ look: String, _ appearance: XCUIDevice.Appearance, _ arguments: [String] = []) {
-        let app = launch(appearance, arguments)
+    @MainActor func testEveryScreen() {
+        let app = launch()
         shot("\(look)-01-activity")
         app.buttons["안전 안내 보기"].tap()
         shot("\(look)-02-safety")
@@ -74,7 +69,8 @@ final class Screenshots: XCTestCase {
         app.back()
 
         app.card("가장 많이 간 곳").tap()
-        XCTAssertTrue(app.has("모알보알"))
+        // 문섬 옆의 섬 두 곳은 멀리서 보면 한 점으로 묶여요
+        XCTAssertTrue(app.has("문섬 외 2곳 7깡"))
         sleep(3) // 지도 조각을 받는 시간
         shot("\(look)-09-places")
         app.back()
@@ -124,31 +120,33 @@ final class Screenshots: XCTestCase {
         XCTAssertTrue(app.has("81ft"))
     }
 
-    @MainActor private func launch(_ appearance: XCUIDevice.Appearance, _ arguments: [String] = []) -> XCUIApplication {
+    @MainActor private func launch() -> XCUIApplication {
         continueAfterFailure = false
-        XCUIDevice.shared.appearance = appearance
         let app = XCUIApplication()
-        app.launchArguments = ["-sample", "-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR"] + arguments
+        app.launchArguments = ["-sample", "-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR"]
         app.launch()
         return app
     }
 
-    @MainActor private func passOnboarding(_ app: XCUIApplication) {
-        for title in ["안전 안내 보기", "알겠어요, 계속하기", "시작하기"] { app.buttons[title].tap() }
-    }
-
     @MainActor private func shot(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.7) // 화면이 넘어가는 중에 찍히지 않게
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+        try? XCUIApplication().performAccessibilityAudit { issue in
+            print("AUDIT", name, issue.auditType.rawValue, issue.compactDescription, "|", issue.element?.label ?? "-", "|", issue.element?.frame ?? .zero)
+            return true
+        }
     }
 }
 
 @MainActor private extension XCUIApplication {
-    /// 이 글자가 들어간 버튼(카드나 목록 한 줄)
+    /// 이 글자가 들어간 버튼(카드나 목록 한 줄). 없으면 내려가며 찾아요.
     func card(_ text: String) -> XCUIElement {
-        buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        let found = buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        for _ in 0..<8 where !found.exists { swipeUp() }
+        return found
     }
 
     func has(_ text: String) -> Bool {

@@ -41,6 +41,14 @@ struct FreeView: View {
                     yText: { showsTime ? timeText($0 * 60) : "\($0.formatted(.number.precision(.fractionLength(0))))\(units.depthUnit)" },
                     picked: $picked
                 )
+
+                PlaceTable(
+                    title: "장소별 최고",
+                    dives: dives,
+                    value: { $0.compactMap(value).max() },
+                    text: showsTime ? timeText : units.depthText,
+                    order: >
+                )
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)

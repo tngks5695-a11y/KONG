@@ -48,6 +48,23 @@ extension View {
         modifier(ScaledBold(52, relativeTo: .largeTitle)).lineLimit(1).minimumScaleFactor(0.5)
     }
 
+    /// 탭 화면 맨 위에 남는 부분. 내용을 올려도 시계와 겹치지 않아요.
+    func topBar(@ViewBuilder content: () -> some View) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            content()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+                .background(Color.ground)
+        }
+        .toolbarVisibility(.hidden, for: .navigationBar)
+    }
+
+    /// 그래프와 지도 안의 글자는 이보다 커지면 그림을 가려요. 같은 값을 바깥 글자로도 보여줘요.
+    func plotText() -> some View {
+        dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
     /// 화면 아래에 고정하는 주요 버튼. 한 화면에 하나만 써요.
     func bottomButton(_ title: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
         safeAreaInset(edge: .bottom, spacing: 0) {
@@ -68,6 +85,7 @@ private struct BigButtonStyle: ButtonStyle {
         configuration.label
             .font(.body.bold())
             .foregroundStyle(.white)
+            .padding(8)
             .frame(maxWidth: .infinity, minHeight: 56)
             .background(Color.button, in: .rect(cornerRadius: 16))
             .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)

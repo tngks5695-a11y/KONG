@@ -31,7 +31,7 @@ struct LogDetail: View {
 
                 switch dive.mode {
                 case .scuba:
-                    air(average: average(same.filter { $0.id != dive.id }.compactMap(\.air)))
+                    air(average: same.filter { $0.id != dive.id }.compactMap(\.air).average)
                     if !samples.isEmpty { ScubaSafety(samples: samples) }
                 case .free:
                     if !samples.isEmpty { PlungeList(plunges: samples.plunges) }
@@ -61,7 +61,7 @@ struct LogDetail: View {
         .background(Color.ground)
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
-        .task { samples = dive.samples }
+        .task(id: dive.id) { samples = dive.samples }
         .sheet(isPresented: $writingAir) { AirSheet(dive: dive) }
     }
 
@@ -73,12 +73,11 @@ struct LogDetail: View {
     }
 
     private var facts: some View {
-        let hearts = samples.compactMap(\.h)
         let figures: [(String, String)?] = [
             ("시간", timeText(dive.duration)),
             dive.averageDepth.map { ("평균 수심", units.depthText($0)) },
             dive.temperature.map { ("가장 찬 수온", units.temperatureText($0)) },
-            average(hearts).map { ("평균 심박", "\(Int($0))회") },
+            samples.compactMap(\.h).average.map { ("평균 심박", "\(Int($0))회") },
         ]
         let columns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: textSize.isAccessibilitySize ? 1 : 2)
         return LazyVGrid(columns: columns, spacing: 12) {
@@ -111,10 +110,6 @@ struct LogDetail: View {
         let amount = units.airText(abs(air - average))
         guard amount != units.airText(0) else { return "내 평균과 비슷해요" }
         return "내 평균보다 \(amount) \(air < average ? "적게" : "많이") 마셨어요"
-    }
-
-    private func average(_ values: [Double]) -> Double? {
-        values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
     }
 }
 
@@ -177,7 +172,7 @@ private struct PlungeList: View {
                             }
                             Text("휴식 \(ratio.formatted(.number.precision(.fractionLength(1))))배 ·")
                         }
-                        Text("하강 \(speed(plunge.depth, plunge.down)) · 상승 \(speed(plunge.depth, plunge.up))")
+                        Text("하강 \(speed(plunge.down)) · 상승 \(speed(plunge.up))")
                     }
                     .font(.subheadline)
                     .foregroundStyle(Color.text)
@@ -187,8 +182,8 @@ private struct PlungeList: View {
         }
     }
 
-    private func speed(_ depth: Double, _ seconds: Double) -> String {
-        seconds > 0 ? "초당 \(units.depthText((depth - 1) / seconds))" : "-"
+    private func speed(_ value: Double?) -> String {
+        value.map { "초당 \(units.depthText($0))" } ?? "-"
     }
 }
 

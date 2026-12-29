@@ -13,11 +13,6 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Picker("활동", selection: $mode) {
-                        ForEach(Mode.allCases) { Text($0.name).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-
                     if let last = dives.last {
                         total(dives)
                         MonthChart(dives: dives)
@@ -37,9 +32,15 @@ struct HomeView: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.vertical, 16)
+                .padding(.bottom, 16)
             }
             .background(Color.ground)
+            .topBar {
+                Picker("활동", selection: $mode) {
+                    ForEach(Mode.allCases) { Text($0.name).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
             .bottomButton("기록 가져오기") { adding = true }
             .sheet(isPresented: $adding) { AddView() }
         }
@@ -102,11 +103,11 @@ struct HomeView: View {
         let places = Place.ranked(dives)
         if let most = places.first {
             PanelLink {
-                PlacesView(places: places, mode: mode)
+                PlacesView(places: places)
             } content: {
                 Figure(
                     label: "가장 많이 간 곳",
-                    value: "\(most.name) \(mode.count(most.dives.count))",
+                    value: "\(most.name) \(most.countText)",
                     note: "모두 \(places.count)곳에 갔어요"
                 )
             }
@@ -144,8 +145,8 @@ private struct MonthChart: View {
         Chart(months, id: \.self) { month in
             let count = counts[month]?.count ?? 0
             BarMark(x: .value("달", month, unit: .month), y: .value("횟수", count), width: 16)
-                .cornerRadius(4)
                 .foregroundStyle(Color.brand)
+                .clipShape(.rect(topLeadingRadius: 4, topTrailingRadius: 4))
                 .annotation(position: .top, spacing: 4) {
                     if count > 0 {
                         Text("\(count)").font(.footnote.bold()).foregroundStyle(Color.text)
@@ -154,11 +155,15 @@ private struct MonthChart: View {
         }
         .chartYAxis(.hidden)
         .chartXAxis {
-            AxisMarks(values: .stride(by: .month, count: 2)) { _ in
-                AxisValueLabel(format: .dateTime.month(.defaultDigits), centered: true)
+            // 이번 달부터 거꾸로 한 달 걸러 적어요.
+            AxisMarks(values: .stride(by: .month)) { value in
+                if value.index % 2 == 1 {
+                    AxisValueLabel(format: .dateTime.month(.defaultDigits), centered: true)
+                }
             }
         }
         .frame(height: 130)
+        .plotText()
         .accessibilityLabel("최근 12개월 횟수")
     }
 }

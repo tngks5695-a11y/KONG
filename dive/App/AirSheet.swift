@@ -21,7 +21,7 @@ struct AirSheet: View {
                 if dive.log == nil {
                     NumberField(label: "평균 수심", unit: units.depthUnit, value: $averageDepth)
                 }
-                TankPicker(liters: $liters)
+                TankPicker(title: "탱크 크기", liters: $liters)
                 if let problem {
                     Text(problem).bold().foregroundStyle(Color.warn)
                 } else if let air {
@@ -72,18 +72,17 @@ struct AirSheet: View {
 }
 
 struct TankPicker: View {
+    let title: String
     @Binding var liters: Double
 
     var body: some View {
-        HStack {
-            Text("탱크").foregroundStyle(Color.title)
-            Spacer()
-            Picker("탱크", selection: $liters) {
-                Text("알루미늄 80 (11.1L)").tag(11.1)
-                Text("10L").tag(10.0)
-                Text("12L").tag(12.0)
-                Text("15L").tag(15.0)
+        Panel {
+            Text(title).font(.body.bold()).foregroundStyle(Color.title)
+            Picker(title, selection: $liters) {
+                ForEach([10, 11.1, 12, 15], id: \.self) { Text("\($0.formatted())L").tag($0) }
             }
+            .pickerStyle(.segmented)
+            Text("알루미늄 80은 11.1L예요.").font(.subheadline).foregroundStyle(Color.text)
         }
     }
 }

@@ -16,10 +16,7 @@ struct SettingsView: View {
                         }
                         .pickerStyle(.segmented)
                     }
-                    Panel {
-                        Text("자주 쓰는 탱크").font(.body.bold()).foregroundStyle(Color.title)
-                        TankPicker(liters: $usualLiters)
-                    }
+                    TankPicker(title: "자주 쓰는 탱크", liters: $usualLiters)
                     Panel {
                         row("건강 앱 연결")
                         row("CSV·UDDF로 내보내기")
@@ -30,10 +27,11 @@ struct SettingsView: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.vertical, 16)
+                .padding(.vertical, 8)
             }
             .background(Color.ground)
             .navigationTitle("설정")
+            .topBar { Text("설정").titleFont().accessibilityAddTraits(.isHeader) }
         }
     }
 

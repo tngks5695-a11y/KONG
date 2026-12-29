@@ -19,6 +19,7 @@ struct AddView: View {
                     }
                 }
                 .padding(20)
+                .padding(.top, 12)
             }
             .background(Color.ground)
         }
