@@ -196,6 +196,8 @@ final class Screenshots: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)), withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         field.tap()
+        // 서버의 시뮬레이터가 멈칫하면 탭이 씹힐 때가 있어요. 키보드가 안 뜨면 사람처럼 한 번 더 눌러요.
+        if !keyboards.firstMatch.waitForExistence(timeout: 10) { field.tap() }
         field.typeText(text)
     }
 
