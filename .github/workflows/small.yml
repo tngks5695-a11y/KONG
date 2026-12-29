@@ -1,0 +1,157 @@
+# 임시: 홈에서 열어 둔 기록을 기록 탭에서 지웠을 때 앱이 어떻게 되는지 봐요.
+name: small
+on:
+  push:
+    paths: ['.github/workflows/small.yml']
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: dive
+jobs:
+  gone:
+    runs-on: ${{ matrix.ios == 18 && 'macos-15' || 'macos-26' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { look: gone26a, tests: testGoneDetail testGoneMany }
+          - { look: gone26b, tests: testGoneAir testGonePlaces }
+          - { look: gone18, tests: testGoneDetail testGoneMany testGoneAir testGonePlaces, ios: 18, phone: iPhone SE (3rd generation) }
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          python3 - <<'PY'
+          p = "UITests/Screenshots.swift"
+          s = open(p, encoding="utf-8").read()
+          mark = "    @MainActor private func launch(_ arguments: [String]) -> XCUIApplication {\n"
+          assert s.count(mark) == 1
+          s = s.replace(mark, '''    /// 하나만 쓰고 홈에 서 있어요.
+              @MainActor private func writeOne() -> XCUIApplication {
+                  _ = launch(["-sample"])
+                  let app = launch([])
+                  for title in ["안전 안내 보기", "알겠어요, 계속하기", "시작하기"] { app.buttons[title].tap() }
+                  app.buttons["기록 가져오기"].tap()
+                  app.card("직접 쓰기").tap()
+                  app.type("범섬", into: "장소")
+                  app.type("18", into: "최대 수심")
+                  app.type("40", into: "시간")
+                  app.buttons["기록 저장하기"].tap()
+                  XCTAssertTrue(app.has("1깡"))
+                  return app
+              }
+
+              /// 기록 탭에서 지우고 홈 탭으로 돌아와요.
+              @MainActor private func remove(_ depth: String, _ app: XCUIApplication, _ name: String, empty: Bool = true) {
+                  app.tabBars.buttons["기록"].tap()
+                  app.card(depth).swipeLeft()
+                  app.buttons["지우기"].tap()
+                  app.buttons["기록 지우기"].tap()
+                  if empty { XCTAssertTrue(app.has("아직 기록이 없어요")) }
+                  peek(app, "\\(name)-1-list")
+                  app.tabBars.buttons["홈"].tap()
+                  sleep(2)
+                  peek(app, "\\(name)-2-home")
+                  sleep(25) // 자동 저장이 끝난 뒤
+                  peek(app, "\\(name)-3-later")
+                  app.tabBars.buttons["기록"].tap()
+                  app.tabBars.buttons["홈"].tap()
+                  sleep(2)
+                  peek(app, "\\(name)-4-back")
+                  XCUIDevice.shared.press(.home)
+                  sleep(8)
+                  app.activate()
+                  sleep(4)
+                  peek(app, "\\(name)-5-return")
+              }
+
+              @MainActor private func peek(_ app: XCUIApplication, _ name: String) {
+                  shot("\\(self.look)-\\(name)")
+                  let alive = app.state == .runningForeground
+                  print("LOOK", name, "state", app.state.rawValue, alive ? app.staticTexts.allElementsBoundByIndex.prefix(8).map(\\.label) : [], alive ? app.textFields.allElementsBoundByIndex.prefix(3).map { "\\($0.value ?? "")" } : [])
+                  XCTAssertTrue(alive, name)
+              }
+
+              @MainActor func testGoneDetail() {
+                  let app = writeOne()
+                  app.card("마지막 다이브").tap()
+                  XCTAssertTrue(app.has("공기 기록 넣기"))
+                  remove("18.0m", app, "detail")
+              }
+
+              @MainActor func testGonePlaces() {
+                  let app = writeOne()
+                  app.card("가장 많이 간 곳").tap()
+                  XCTAssertTrue(app.has("가장 깊이"))
+                  remove("18.0m", app, "places")
+              }
+
+              @MainActor func testGoneAir() {
+                  let app = writeOne()
+                  app.card("마지막 다이브").tap()
+                  app.buttons["공기 기록 넣기"].tap()
+                  app.type("200", into: "시작 압력")
+                  app.type("60", into: "끝 압력")
+                  app.type("12", into: "평균 수심")
+                  app.buttons["호흡량 분당 17.7L로 저장하기"].tap()
+                  XCTAssertTrue(app.has("200bar → 60bar"))
+                  app.back()
+                  app.card("최근 호흡량").tap()
+                  XCTAssertTrue(app.has("1분에 마신 공기"))
+                  remove("18.0m", app, "air")
+              }
+
+              @MainActor func testGoneMany() {
+                  let app = launch(["-sample"])
+                  for title in ["안전 안내 보기", "알겠어요, 계속하기", "시작하기"] { app.buttons[title].tap() }
+                  app.swipeUp()
+                  app.card("마지막 다이브").tap()
+                  XCTAssertTrue(app.has("12번째 깡"))
+                  remove("21.1m", app, "many", empty: false)
+              }
+
+          '''.replace("\n          ", "\n").rstrip(" ") + mark)
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+          git diff --stat
+      - run: |
+          RUNTIME=$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable) | .identifier | select(contains("iOS-${{ matrix.ios || 26 }}"))] | sort | last')
+          PHONE=$(xcrun simctl create "${{ matrix.look }}" "${{ matrix.phone || 'iPhone 17 Pro' }}" "$RUNTIME")
+          echo "PHONE=$PHONE" >> "$GITHUB_ENV"
+          xcrun simctl boot "$PHONE"
+      - run: xcodebuild build-for-testing -quiet -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData
+      - run: |
+          xcrun simctl bootstatus "$PHONE"
+          bad=0
+          for test in ${{ matrix.tests }}; do
+            xcrun simctl uninstall "$PHONE" com.example.divelog || true
+            xcodebuild test-without-building -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData -only-testing:UITests/Screenshots/$test -resultBundlePath $test.xcresult || bad=1
+          done
+          exit $bad
+        env:
+          TEST_RUNNER_LOOK: ${{ matrix.look }}
+      - if: ${{ !cancelled() }}
+        run: |
+          for f in ~/Library/Logs/DiagnosticReports/DiveLog*.ips; do [ -f "$f" ] && { echo "CRASH $f"; python3 - "$f" <<'PY'
+          import json, sys
+          head, body = open(sys.argv[1]).read().split("\n", 1)
+          d = json.loads(body)
+          print("CRASH", d.get("exception"), d.get("asi"))
+          t = d["threads"][d.get("faultingThread", 0)]
+          for fr in t["frames"][:40]: print("CRASH  ", d["usedImages"][fr["imageIndex"]].get("name"), fr.get("symbol"), fr.get("sourceFile", ""), fr.get("sourceLine", ""))
+          PY
+          }; done
+          for b in *.xcresult; do xcrun xcresulttool export attachments --path $b --output-path shots-$b; done
+          python3 - <<'PY'
+          import base64, glob, json, os, subprocess
+          for m in glob.glob("shots-*/manifest.json"):
+              for test in json.load(open(m)):
+                  for a in test["attachments"]:
+                      name = a["suggestedHumanReadableName"].rsplit("_", 2)[0]
+                      if not a["exportedFileName"].endswith(".png"): continue
+                      src = os.path.join(os.path.dirname(m), a["exportedFileName"])
+                      subprocess.run(["sips", "-Z", "874", "-s", "format", "jpeg", "-s", "formatOptions", "60", src, "--out", "one.jpg"], check=True, capture_output=True)
+                      data = base64.b64encode(open("one.jpg", "rb").read()).decode()
+                      for i in range(0, len(data), 4000): print("IMG", name, data[i:i + 4000])
+          PY
