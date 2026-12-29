@@ -6,10 +6,12 @@ struct AirSheet: View {
     @AppStorage("tankLiters") private var usualLiters = 11.1
     @Environment(\.units) private var units
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
     @State private var liters = 11.1
     @State private var start: Double?
     @State private var end: Double?
     @State private var averageDepth: Double?
+    @State private var failed = false
 
     var body: some View {
         ScrollView {
@@ -37,9 +39,16 @@ struct AirSheet: View {
             dive.tankStart = tank?.start
             dive.tankEnd = tank?.end
             dive.averageDepth = depth
-            usualLiters = liters
-            dismiss()
+            // 자동 저장은 몇 초 늦어서, 그 사이에 앱이 꺼지면 방금 넣은 값이 사라져요.
+            do {
+                try context.save()
+                usualLiters = liters
+                dismiss()
+            } catch {
+                failed = true
+            }
         }
+        .saveFailedAlert($failed)
         .presentationDragIndicator(.visible)
         .onAppear {
             liters = dive.tankLiters ?? usualLiters

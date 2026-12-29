@@ -67,6 +67,15 @@ extension View {
         dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
+    /// 저장 버튼을 눌렀는데 저장되지 않았을 때
+    func saveFailedAlert(_ failed: Binding<Bool>) -> some View {
+        alert("저장하지 못했어요", isPresented: failed) {
+            Button("돌아가기") {}
+        } message: {
+            Text("iPhone 저장 공간이 남았는지 보고 다시 눌러 주세요.")
+        }
+    }
+
     /// 화면 아래에 고정하는 주요 버튼. 한 화면에 하나만 써요.
     func bottomButton(_ title: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
         safeAreaInset(edge: .bottom, spacing: 0) {

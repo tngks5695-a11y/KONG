@@ -32,6 +32,7 @@ struct DepthChart: View {
 
     var body: some View {
         let moment = minute.flatMap { minute in samples.min { abs($0.t / 60 - minute) < abs($1.t / 60 - minute) } }
+        let end = max(samples.last?.t ?? 0, 60) / 60
         VStack(alignment: .leading, spacing: 12) {
             Text(moment.map(readout) ?? "그래프를 훑으면 그 순간이 보여요")
                 .font(.subheadline)
@@ -52,7 +53,7 @@ struct DepthChart: View {
                     }
                 }
             }
-            .chartXScale(domain: 0...max(samples.last?.t ?? 0, 60) / 60)
+            .chartXScale(domain: 0...end)
             .chartYScale(domain: .automatic(reversed: true))
             .chartYAxis {
                 AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
@@ -62,7 +63,10 @@ struct DepthChart: View {
             }
             .chartXAxis {
                 AxisMarks(values: .automatic(desiredCount: 5)) { value in
-                    AxisValueLabel { if let minute = value.as(Double.self) { Text("\(Int(minute))분") } }.foregroundStyle(Color.sub)
+                    // 오른쪽 끝에 붙은 글자는 잘려서 빼요.
+                    if let minute = value.as(Double.self), minute < end * 0.88 {
+                        AxisValueLabel("\(Int(minute))분").foregroundStyle(Color.sub)
+                    }
                 }
             }
             // 손을 떼면 nil이 오는데, 마지막에 본 순간은 남겨 둬요.

@@ -27,7 +27,7 @@
 | 3 | 내 iPhone에서 써 보며 고치기 | 실기 | iPhone에 설치할 방법 (아래) |
 | 4 | 앱 아이콘, 이름 확정, App Store 출시 | 심사 | 유료 개발자 계정(연 99달러) |
 
-3단계 설치 방법은 두 가지예요. Mac이 있으면 무료 계정으로 바로 넣을 수 있어요. Mac이 없으면 유료 계정으로 TestFlight에 올려서 받아야 하고, GitHub에서 바로 올릴 수 있는지는 **미확인**이에요.
+3단계 설치 방법은 두 가지예요. Mac이 있으면 무료 계정으로 바로 넣을 수 있지만, 7일마다 다시 설치해야 해요([문서][free]). Mac이 없으면 유료 계정으로 GitHub에서 서명하고 TestFlight에 올려서 받아요. 방법은 공식 문서로 **확인**했고([서명][ghsign], [올리기][upload]), 실제로 올려 보지는 않았어요.
 
 ## 3. Oceanic+ 기록을 불러오는 방법
 
@@ -127,5 +127,8 @@ Bundle ID는 첫 빌드를 App Store에 올린 뒤에는 못 바꿔요. 지금�
 [kkang]: https://news.cauon.net/news/articleView.html?idxno=24495
 [dan]: https://dan.org/alert-diver/article/estimating-your-air-consumption/
 [gha]: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+[free]: https://developer.apple.com/help/account/basics/about-your-developer-account/
+[ghsign]: https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications
+[upload]: https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/
 [a11y]: https://developer.apple.com/design/human-interface-guidelines/accessibility
 [bundle]: https://developer.apple.com/help/app-store-connect/reference/app-information/app-information/

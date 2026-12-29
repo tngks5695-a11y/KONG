@@ -94,6 +94,7 @@ struct PlacesView: View {
                         span = $0.region.span.latitudeDelta
                     }
                     .plotText()
+                    .safeAreaPadding(20)
                     .frame(height: 320)
                     .clipShape(.rect(cornerRadius: 20))
                 }

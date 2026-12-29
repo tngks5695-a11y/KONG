@@ -41,16 +41,20 @@ final class Screenshots: XCTestCase {
         XCTAssertTrue(app.has("500bar → 200bar"))
         shot("write-4-detail")
 
+        app.type("2", into: "장소 이름")
         XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
         app.terminate()
         app.launch()
+        shot("write-5-again")
         XCTAssertTrue(app.has("1깡"))
         XCTAssertTrue(app.has("분당 37.8L"))
+        XCTAssertTrue(app.has("범섬2"))
 
         app.tabBars.buttons["기록"].tap()
         app.card("18.0m").swipeLeft()
         app.buttons["지우기"].tap()
-        shot("write-5-delete")
+        shot("write-6-delete")
         app.buttons["기록 지우기"].tap()
         XCTAssertTrue(app.has("아직 기록이 없어요"))
     }
@@ -146,10 +150,6 @@ final class Screenshots: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
-        try? XCUIApplication().performAccessibilityAudit { issue in
-            print("AUDIT", name, issue.auditType.rawValue, issue.compactDescription, "|", issue.element?.label ?? "-", "|", issue.element?.frame ?? .zero)
-            return true
-        }
     }
 }
 

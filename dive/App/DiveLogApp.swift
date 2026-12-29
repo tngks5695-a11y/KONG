@@ -5,6 +5,7 @@ import SwiftUI
 struct DiveLogApp: App {
     @AppStorage("imperial") private var imperial = false
     @AppStorage("onboarded") private var onboarded = false
+    @Environment(\.scenePhase) private var scenePhase
     private let container: ModelContainer
 
     init() {
@@ -33,6 +34,10 @@ struct DiveLogApp: App {
             .tint(Color.brand)
         }
         .modelContainer(container)
+        .onChange(of: scenePhase) {
+            // 장소, 메모, 사진, 지우기는 저장 버튼이 없어서 앱을 나가는 순간 저장해요.
+            if scenePhase != .active { try? container.mainContext.save() }
+        }
     }
 }
 

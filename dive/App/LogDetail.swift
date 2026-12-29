@@ -65,7 +65,9 @@ struct LogDetail: View {
         .sheet(isPresented: $writingAir) { AirSheet(dive: dive) }
         .toolbar {
             // 워치가 잰 값은 고치지 않아요.
-            if dive.log == nil { Button("기록 고치기") { rewriting = true } }
+            if dive.log == nil {
+                Button { rewriting = true } label: { Text("기록 고치기").bold() }
+            }
         }
         .sheet(isPresented: $rewriting) {
             WriteView(dive: dive) { rewriting = false }.presentationDragIndicator(.visible)

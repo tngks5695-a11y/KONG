@@ -80,11 +80,7 @@ struct WriteView: View {
         .background(Color.ground)
         .scrollDismissesKeyboard(.interactively)
         .bottomButton("기록 저장하기", disabled: (maxDepth ?? 0) <= 0 || (minutes ?? 0) <= 0 || problem != nil, action: save)
-        .alert("저장하지 못했어요", isPresented: $failed) {
-            Button("돌아가기") {}
-        } message: {
-            Text("iPhone 저장 공간이 남았는지 보고 다시 눌러 주세요.")
-        }
+        .saveFailedAlert($failed)
         .onAppear {
             mode = dive?.mode ?? usualMode
             guard let dive else { return }
