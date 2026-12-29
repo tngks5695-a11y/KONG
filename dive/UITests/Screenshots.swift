@@ -45,7 +45,8 @@ final class Screenshots: XCTestCase {
         XCUIDevice.shared.press(.home)
         // 느린 서버에서는 뒤로 물러난 앱이 벌써 잠들어 있기도 해요. 꺼져 있으면 앱이 죽은 거예요.
         let away = [XCUIApplication.State.runningBackground, .runningBackgroundSuspended]
-        for _ in 0..<60 where !away.contains(app.state) { sleep(1) }
+        // sleep으로 기다리면 그동안 state가 바뀌지 않아요.
+        for _ in 0..<30 where !away.contains(app.state) { _ = app.wait(for: .runningBackground, timeout: 2) }
         XCTAssertTrue(away.contains(app.state), "\(app.state)")
         sleep(2) // 앱을 나갈 때 시작한 저장이 끝날 시간
         app.terminate()
