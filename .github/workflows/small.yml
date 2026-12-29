@@ -1,4 +1,4 @@
-# 임시: 사진을 넣고 껐다 켜도 남는지, 값이 모두 같을 때 그래프가 똑바로 그려지는지 봐요.
+# 임시: 스노클링 기록을 열 때 앱이 멈추는지, 멈추면 어디서 멈추는지 봐요.
 name: small
 on:
   push:
@@ -16,8 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { look: photo26, tests: testPhoto testSame }
-          - { look: photo18, tests: testPhoto testSame, ios: 18, phone: iPhone SE (3rd generation) }
+          - { look: hang26a, tests: testShort testPlain testNoMap testNoChart }
+          - { look: hang26b, tests: testPlain testNoChart testNoMap testShort }
     steps:
       - uses: actions/checkout@v6
       - run: |
@@ -48,43 +48,25 @@ jobs:
                   XCTAssertTrue(alive, name)
               }
 
-              /// 시뮬레이터에 들어 있는 사진 하나를 넣고, 껐다 켜도 남는지 봐요.
-              @MainActor func testPhoto() {
-                  let app = writeOne()
-                  app.card("마지막 다이브").tap()
-                  XCTAssertTrue(app.has("공기 기록 넣기"))
-                  app.swipeUp()
-                  app.buttons["사진 넣기"].tap()
-                  sleep(15)
-                  peek(app, "photo-1-picker")
-                  let big = app.images.allElementsBoundByIndex.filter { $0.frame.width > 80 && $0.frame.minY > 120 }
-                  print("PICK", app.images.count, big.map { "\\($0.label) \\($0.frame)" }.prefix(8))
-                  if big.isEmpty { for line in app.debugDescription.split(separator: "\\n").prefix(250) { print("TREE", line) } }
-                  XCTAssertFalse(big.isEmpty)
-                  big[0].tap()
-                  XCTAssertTrue(app.images["다이브 사진"].waitForExistence(timeout: 60))
-                  peek(app, "photo-2-added")
-                  XCUIDevice.shared.press(.home)
-                  sleep(8)
-                  app.terminate()
-                  app.launch()
-                  app.card("마지막 다이브").tap()
-                  app.swipeUp()
-                  XCTAssertTrue(app.images["다이브 사진"].waitForExistence(timeout: 60))
-                  peek(app, "photo-3-again")
-              }
-
-              /// 프리다이빙 다섯 번의 수심과 시간이 모두 같을 때
-              @MainActor func testSame() {
-                  let app = launch(["-sample", "-same"])
+              @MainActor private func openSnorkel(_ arguments: [String], _ name: String) {
+                  let app = launch(["-sample"] + arguments)
                   for title in ["안전 안내 보기", "알겠어요, 계속하기", "시작하기"] { app.buttons[title].tap() }
                   XCTAssertTrue(app.has("12깡"))
-                  app.segmentedControls.buttons["프리다이빙"].tap()
-                  app.card("내 최고 수심").tap()
-                  peek(app, "same-1-depth")
-                  app.segmentedControls.buttons["시간"].tap()
-                  peek(app, "same-2-time")
+                  app.segmentedControls.buttons["스노클링"].tap()
+                  app.card("마지막 다이브").tap()
+                  print("LOOK", name, "opened")
+                  XCTAssertTrue(app.has("최대 수심"))
+                  peek(app, "\\(name)-1")
+                  app.swipeUp()
+                  peek(app, "\\(name)-2")
+                  app.back()
+                  XCTAssertTrue(app.has("이번 달"))
               }
+
+              @MainActor func testShort() { openSnorkel(["-short"], "short") }
+              @MainActor func testPlain() { openSnorkel([], "plain") }
+              @MainActor func testNoMap() { openSnorkel(["-short", "-nomap"], "nomap") }
+              @MainActor func testNoChart() { openSnorkel(["-short", "-nochart"], "nochart") }
 
           '''.replace("\n          ", "\n").rstrip(" ") + mark)
           open(p, "w", encoding="utf-8").write(s)
@@ -92,11 +74,15 @@ jobs:
           s = open(p, encoding="utf-8").read()
           mark = "            SampleData.insert(into: container.mainContext)\n"
           assert s.count(mark) == 1
-          s = s.replace(mark, mark + '''            if ProcessInfo.processInfo.arguments.contains("-same") {
-                          for dive in try! container.mainContext.fetch(FetchDescriptor<Dive>()) where dive.mode == .free {
-                              dive.maxDepth = 15
-                              dive.longest = 90
+          s = s.replace(mark, mark + '''            let arguments = ProcessInfo.processInfo.arguments
+                      for dive in try! container.mainContext.fetch(FetchDescriptor<Dive>()) where dive.mode == .snorkel {
+                          if arguments.contains("-short") {
+                              dive.log = try? JSONEncoder().encode([Sample(t: 0, d: 0), Sample(t: 20, d: 1.8), Sample(t: 60, d: 1.6), Sample(t: 90, d: 0)])
+                              dive.maxDepth = 1.8
+                              dive.duration = 90
                           }
+                          if arguments.contains("-nomap") { dive.latitude = nil }
+                          if arguments.contains("-nochart") { dive.log = nil }
                       }
           '''.replace("\n          ", "\n"))
           open(p, "w", encoding="utf-8").write(s)
@@ -111,10 +97,43 @@ jobs:
       - run: |
           xcrun simctl bootstatus "$PHONE"
           bad=0
+          mkdir -p samples
+          ( while true; do
+              pid=$(pgrep -f "DiveLog.app/DiveLog" | head -1)
+              [ -n "$pid" ] && echo "CPU $(date -u +%T) $(ps -o pid=,pcpu=,time=,state= -p $pid) load $(sysctl -n vm.loadavg)"
+              sleep 5
+            done ) & cpu=$!
+          ( while true; do
+              pid=$(pgrep -f "DiveLog.app/DiveLog" | head -1)
+              [ -n "$pid" ] && sudo sample $pid 1 -mayDie -file samples/$(date -u +%H%M%S).txt >/dev/null 2>&1 || true
+              sleep 14
+            done ) & where=$!
           for test in ${{ matrix.tests }}; do
             xcrun simctl uninstall "$PHONE" com.example.divelog || true
             xcodebuild test-without-building -project DiveLog.xcodeproj -scheme DiveLog -destination "id=$PHONE" -derivedDataPath DerivedData -only-testing:UITests/Screenshots/$test -resultBundlePath $test.xcresult || bad=1
           done
+          kill $cpu $where
+          sudo chmod -R a+r samples
+          python3 - <<'PY'
+          import glob, re
+          for f in sorted(glob.glob("samples/*.txt")):
+              text = open(f, errors="replace").read()
+              if "Call graph:" not in text: print("SAMPLE", f, "none", text[:200].replace("\n", " ")); continue
+              graph = text.split("Call graph:", 1)[1].split("Total number in stack", 1)[0].split("\n")
+              main, on = [], False
+              for line in graph:
+                  if re.match(r"^    \d+ Thread_", line):
+                      on = "main-thread" in line
+                  if on: main.append(line)
+              if not main: print("SAMPLE", f, "no main"); continue
+              total = int(re.search(r"\d+", main[0]).group())
+              idle = sum(int(re.search(r"(\d+) __CFRunLoopServiceMachPort", l).group(1)) for l in main if re.search(r"\d+ __CFRunLoopServiceMachPort", l))
+              print("SAMPLE", f, "total", total, "waiting", idle)
+              if idle < total * 0.7:
+                  for l in main:
+                      n = re.search(r"\d+", l)
+                      if n and int(n.group()) >= total * 0.3: print("STACK", re.sub(r"\s+\[0x[0-9a-f,.x ]+\]", "", l)[:230])
+          PY
           exit $bad
         env:
           TEST_RUNNER_LOOK: ${{ matrix.look }}
