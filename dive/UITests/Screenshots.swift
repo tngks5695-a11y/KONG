@@ -1,0 +1,165 @@
+import XCTest
+
+/// 가짜 기록 20개로 켜서 모든 화면을 열어 보고 사진을 남겨요.
+final class Screenshots: XCTestCase {
+    @MainActor func test1Light() { tour("light", .light) }
+
+    @MainActor func test2Dark() { tour("dark", .dark) }
+
+    @MainActor func test3LargeText() {
+        tour("large", .light, ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+    }
+
+    /// 직접 쓰고, 공기 기록을 넣고, 지우기까지
+    @MainActor func test4WriteAndDelete() {
+        let app = launch(.light)
+        passOnboarding(app)
+        XCTAssertTrue(app.has("12깡"))
+
+        app.buttons["기록 가져오기"].tap()
+        app.card("직접 쓰기").tap()
+        app.type("범섬", into: "장소")
+        app.type("18", into: "최대 수심")
+        app.type("40", into: "시간")
+        shot("write-1")
+        app.buttons["기록 저장하기"].tap()
+        XCTAssertTrue(app.has("13깡"))
+
+        app.card("마지막 다이브").tap()
+        app.buttons["공기 기록 넣기"].tap()
+        app.type("50", into: "시작 압력")
+        app.type("200", into: "끝 압력")
+        XCTAssertTrue(app.has("끝 압력은 시작 압력보다 작아야 해요."))
+        XCTAssertFalse(app.buttons["공기 기록 저장하기"].isEnabled)
+        app.type("0", into: "시작 압력")
+        app.type("12", into: "평균 수심")
+        // (500 - 200) × 11.1 ÷ 40 ÷ 2.2
+        XCTAssertTrue(app.has("분당 37.8L"))
+        shot("write-2")
+        app.buttons["공기 기록 저장하기"].tap()
+        XCTAssertTrue(app.has("500bar → 200bar"))
+
+        app.tabBars.buttons["기록"].tap()
+        app.card("18.0m").swipeLeft()
+        app.buttons["지우기"].tap()
+        shot("delete")
+        app.buttons["기록 지우기"].tap()
+        app.tabBars.buttons["홈"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.has("12깡"))
+    }
+
+    @MainActor private func tour(_ look: String, _ appearance: XCUIDevice.Appearance, _ arguments: [String] = []) {
+        let app = launch(appearance, arguments)
+        shot("\(look)-01-activity")
+        app.buttons["안전 안내 보기"].tap()
+        shot("\(look)-02-safety")
+        app.buttons["알겠어요, 계속하기"].tap()
+        shot("\(look)-03-sources")
+        app.buttons["시작하기"].tap()
+
+        XCTAssertTrue(app.has("12깡"))
+        shot("\(look)-04-home-scuba")
+        app.swipeUp()
+        shot("\(look)-05-home-scuba-more")
+
+        app.card("최근 호흡량").tap()
+        XCTAssertTrue(app.has("그 전 5깡보다"))
+        shot("\(look)-06-air")
+        app.segmentedControls.buttons["수온"].tap()
+        XCTAssertTrue(app.has("물이 찰수록"))
+        shot("\(look)-07-air-temperature")
+        app.swipeUp()
+        shot("\(look)-08-air-more")
+        app.back()
+
+        app.card("가장 많이 간 곳").tap()
+        XCTAssertTrue(app.has("모알보알"))
+        sleep(3) // 지도 조각을 받는 시간
+        shot("\(look)-09-places")
+        app.back()
+
+        app.swipeDown()
+        app.segmentedControls.buttons["프리다이빙"].tap()
+        shot("\(look)-10-home-free")
+        app.card("가장 깊은 수심").tap()
+        shot("\(look)-11-free")
+        app.segmentedControls.buttons["시간"].tap()
+        shot("\(look)-12-free-time")
+        app.back()
+        app.swipeDown()
+        app.segmentedControls.buttons["스노클링"].tap()
+        shot("\(look)-13-home-snorkel")
+
+        app.buttons["기록 가져오기"].tap()
+        XCTAssertTrue(app.has("어디서 가져올까요?"))
+        shot("\(look)-14-add")
+        app.swipeDown(velocity: .fast)
+
+        app.tabBars.buttons["기록"].tap()
+        shot("\(look)-15-list")
+        app.card("22.4m").tap()
+        shot("\(look)-16-detail-free")
+        app.swipeUp()
+        shot("\(look)-17-detail-free-more")
+        app.back()
+
+        app.card("24.7m").tap()
+        let hint = app.staticTexts["그래프를 훑으면 그 순간이 보여요"]
+        let from = hint.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 90, dy: 130))
+        from.press(forDuration: 0.5, thenDragTo: from.withOffset(CGVector(dx: 100, dy: 0)))
+        XCTAssertTrue(app.has("심박 "))
+        shot("\(look)-18-detail-scuba")
+        app.swipeUp()
+        XCTAssertTrue(app.has("보다 빨랐어요"))
+        shot("\(look)-19-detail-scuba-more")
+        app.swipeUp()
+        shot("\(look)-20-detail-scuba-end")
+        app.back()
+
+        app.tabBars.buttons["설정"].tap()
+        shot("\(look)-21-settings")
+        app.segmentedControls.buttons["ft · ℉ · psi"].tap()
+        app.tabBars.buttons["기록"].tap()
+        XCTAssertTrue(app.has("81ft"))
+    }
+
+    @MainActor private func launch(_ appearance: XCUIDevice.Appearance, _ arguments: [String] = []) -> XCUIApplication {
+        continueAfterFailure = false
+        XCUIDevice.shared.appearance = appearance
+        let app = XCUIApplication()
+        app.launchArguments = ["-sample", "-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR"] + arguments
+        app.launch()
+        return app
+    }
+
+    @MainActor private func passOnboarding(_ app: XCUIApplication) {
+        for title in ["안전 안내 보기", "알겠어요, 계속하기", "시작하기"] { app.buttons[title].tap() }
+    }
+
+    @MainActor private func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+
+@MainActor private extension XCUIApplication {
+    /// 이 글자가 들어간 버튼(카드나 목록 한 줄)
+    func card(_ text: String) -> XCUIElement {
+        buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    func has(_ text: String) -> Bool {
+        descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: 5)
+    }
+
+    func type(_ text: String, into label: String) {
+        let field = textFields[label]
+        field.tap()
+        field.typeText(text)
+    }
+
+    func back() { navigationBars.buttons.firstMatch.tap() }
+}
